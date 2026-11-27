@@ -1,0 +1,7 @@
+{
+  "project": "/path/to/analysis_folder",
+  "cache": "/path/to/analysis_folder/figure_cache",
+  "old_figures": "/path/to/figure_drafts",
+  "final": "/path/to/final_figures",
+  "chrome": "/path/to/chrome"
+}

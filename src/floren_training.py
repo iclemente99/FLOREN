@@ -18,6 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import optim
 
+import warnings as _warnings
 from warnings import filterwarnings
 filterwarnings("ignore")
 
@@ -40,6 +41,9 @@ from reduction_leaky import reduction, apply_AE
 from utils import debuginfoStr, build_graph
 from sub_sample import sub_sample
 from pyHGT.model import GNN
+from floren_explain import (augment_subgraph, uniform_view_sampler, make_targets,
+                            describe_targets, set_keep_att, explain_patient,
+                            write_classes, write_summary)
 
 #---------------------------------------------------------------
 #
@@ -64,12 +68,26 @@ parser = argparse.ArgumentParser(description='Training GNN on gene-cell graph')
 parser.add_argument('--n_batch', type=int, default=25, help='Number of batches (sampled graphs) per epoch')
 parser.add_argument('--cell_rate', type=float, default=0.1)
 parser.add_argument('--gene_rate', type=float, default=0.1)
+parser.add_argument('--batch_patients', type=int, default=32,
+                    help='Maximum number of patients sampled per training epoch. '
+                         'When the training set is larger than this value a random '
+                         'subset is drawn at the start of each epoch (without '
+                         'replacement), ensuring every patient is seen with equal '
+                         'probability over many epochs. Validation always uses all '
+                         'patients. Default: 32.')
+parser.add_argument('--graph_pruning', type=float, default=1.0,
+                    help='Fraction of cells (and highly-connected genes) to retain in the '
+                         'cached positive graph. Range (0, 1]. Default 1.0 = full graph. '
+                         'When < 1.0, connectivity-biased pruning is applied once at cache '
+                         'time: cells are sampled uniformly; genes are ranked by their '
+                         'connection count to the sampled cells and the top fraction is kept. '
+                         'Changing this value requires clearing the job cache.')
 
 # Result
-parser.add_argument('--data_name', type=str, default='FloREN', help='Dataset name tag')
+parser.add_argument('--data_name', type=str, default='FLOREN', help='Dataset name tag')
 parser.add_argument('--reduction', type=str, default='AE', help='Feature extraction method: pca, raw, AE')
 parser.add_argument('--in_dim', type=int, default=256, help='AE bottleneck dimension')
-parser.add_argument('--floren_grn', type=str, default='True', help='Use FloREN GRN inference')
+parser.add_argument('--floren_grn', type=str, default='True', help='Use FLOREN GRN inference')
 
 # HGTSSL
 parser.add_argument('--epochs', type=int, default=100)
@@ -92,12 +110,48 @@ parser.add_argument('--val_size', type=float, default=0.2, help='Fraction of dat
 parser.add_argument('--patience', type=int, default=30, help='Epochs without val improvement before early stop')
 parser.add_argument('--resume', action='store_true',
                     help='Resume training from checkpoint_latest.pt saved in model_dir')
+parser.add_argument('--weight_contrastive', type=float, default=0.1,
+                    help='Weight of the self-supervised contrastive loss term')
+parser.add_argument('--weight_classification', type=float, default=0.9,
+                    help='Weight of the supervised classification loss term. '
+                         'Set to 0 to disable the classification objective entirely '
+                         '(the MLP head still runs forward but contributes no gradient).')
+
+# Explanations (post-training inference)
+parser.add_argument('--explain_views', type=int, default=200,
+                    help='Random augmentation view pairs per patient used for Monte Carlo '
+                         'explanations and for the averaged patient predictions/embeddings. '
+                         'The classifier only ever sees these views during training. '
+                         '0 disables the Monte Carlo part (single random view pair, legacy behaviour).')
+parser.add_argument('--explain_ko_views', type=int, default=50,
+                    help='Number of the Monte Carlo view pairs reused for cell-type knockouts '
+                         '(requires --celltype_col).')
+parser.add_argument('--explain_full_graph', type=str, default='True',
+                    help='Also explain the full graph (deterministic, covers every edge). '
+                         'Set False if the full graph does not fit in memory with gradients.')
+parser.add_argument('--explain_seed', type=int, default=0,
+                    help='Seed for the explanation views; each patient is reseeded with it.')
+parser.add_argument('--celltype_col', type=str, default=None,
+                    help='adata.obs column with cell types. Enables cell-type knockouts and '
+                         'adds the cell type to the node explanation files.')
+
+# Attention x gradient readouts -> <result_dir>/plots_att/ (see floren_att.py)
+parser.add_argument('--plots_att', type=str, default='True',
+                    help='Build <result_dir>/plots_att/ after training (cell-type rankings, gene signatures, '
+                         'gene embedding shift; binary: target vs reference, K classes: one folder per class).')
+parser.add_argument('--att_celltype_cols', type=str, default=None,
+                    help='Comma-separated adata.obs cell-type columns for plots_att (default: --celltype_col).')
+parser.add_argument('--att_reference', type=str, default=None,
+                    help='Control class of a binary run for plots_att (default: a control-like class name, '
+                         'e.g. Healthy / HD / Control / normal, else the first class).')
+parser.add_argument('--att_views', type=int, default=50,
+                    help='View pairs for the view-averaged logits in plots_att/explain_summary.csv.')
 
 # Data directories
-parser.add_argument('--data_path', default='./data/', type=str, help='Path to FloREN data')
+parser.add_argument('--data_path', default='./data/', type=str, help='Path to FLOREN data')
 parser.add_argument('--output_path', default='./floren_output', type=str, help='Path to graph construction outputs')
 parser.add_argument('--cell_comm_path', default=None, type=str, help='Path to cell-cell communication matrices')
-parser.add_argument('--result_dir', default=None, type=str, help='Path for FloREN outputs (defaults to output_path)')
+parser.add_argument('--result_dir', default=None, type=str, help='Path for FLOREN outputs (defaults to output_path)')
 parser.add_argument('--patient_id', default='patient_id', type=str,
                     help='adata.obs column with the patient identifier')
 parser.add_argument('--metadata_group', default='disease', type=str,
@@ -105,7 +159,12 @@ parser.add_argument('--metadata_group', default='disease', type=str,
 parser.add_argument('--count_layer', default='logcounts', type=str,
                     help='adata.layer name with log-normalized counts')
 parser.add_argument('--min_count', default=0, type=int,
-                    help='Minimum expression count to establish a gene-cell edge (exclusive)')
+                    help='Minimum expression count to establish a gene-cell edge (exclusive). '
+                         'Applied to raw counts when available (see --raw_layer).')
+parser.add_argument('--raw_layer', default=None, type=str,
+                    help='adata.layers key that holds raw integer counts for min_count thresholding. '
+                         'If not set, auto-detects raw counts from adata.raw.X or adata.X. '
+                         'Falls back to --count_layer with a warning when min_count > 0.')
 parser.add_argument('--adata_path', default='./data/binvignat_example.h5ad', type=str,
                     help='Path to adata object')
 parser.add_argument('--job_cache_dir', default=None, type=str,
@@ -159,6 +218,115 @@ h_n = min(n_genes, args.in_dim)
 
 #---------------------------------------------------------------
 #
+#            RAW COUNT SOURCE DETECTION  (for min_count binarization)
+#
+#  min_count is meant to be a raw-count threshold ("a gene must appear
+#  at least N times in a cell to form an edge").  Applying it to log-
+#  normalized counts (the default count_layer) gives a meaningless
+#  cutoff that does not correspond to any integer raw count.
+#
+#  Detection priority (evaluated once at startup):
+#    1. --raw_layer        explicit user-supplied layer name
+#    2. adata.raw.X        standard scanpy raw slot (pre-normalization)
+#    3. adata.X            if values are detected as integer counts
+#    4. count_layer        fallback; warns when min_count > 0
+#
+#---------------------------------------------------------------
+
+def _is_integer_like(mat, n_sample: int = 5000) -> bool:
+    """Return True if *mat* looks like raw integer counts (no fractional values)."""
+    arr = mat.toarray() if hasattr(mat, "toarray") else np.asarray(mat)
+    if np.issubdtype(arr.dtype, np.integer):
+        return True
+    flat = arr.ravel()
+    nonzero = flat[flat != 0]
+    if len(nonzero) == 0:
+        return True   # all-zero matrix → ambiguous, treat as compatible
+    sample = nonzero[:n_sample]
+    return bool(np.allclose(sample, np.floor(sample), atol=1e-6))
+
+
+# --- one-time raw-source detection ---
+_raw_mode = None      # 'layer' | 'raw_X' | 'adata_X' | 'fallback'
+_raw_col_idx = None   # int array: column indices mapping adata.raw.var → adata.var_names
+
+if args.raw_layer is not None:
+    if args.raw_layer not in adata.layers:
+        raise KeyError(
+            f"--raw_layer '{args.raw_layer}' not found in adata.layers. "
+            f"Available: {list(adata.layers.keys())}"
+        )
+    _raw_mode = "layer"
+    print(f"min_count thresholding: using explicit layer '{args.raw_layer}'")
+
+elif getattr(adata, "raw", None) is not None and getattr(adata.raw, "X", None) is not None:
+    _raw_var = pd.Index(adata.raw.var_names)
+    _col_idx = _raw_var.get_indexer(adata.var_names)
+    if (_col_idx >= 0).all():
+        # Check a single row to test for integer-likeness (avoids loading full matrix)
+        _raw_row = adata.raw.X[0, :]
+        _raw_row_arr = (_raw_row.toarray() if hasattr(_raw_row, "toarray") else np.asarray(_raw_row)).ravel()
+        if _is_integer_like(_raw_row_arr):
+            _raw_mode = "raw_X"
+            _raw_col_idx = _col_idx
+            print("min_count thresholding: using adata.raw.X (raw counts)")
+        else:
+            print("WARNING: adata.raw.X found but values do not look like integer counts — skipping")
+    else:
+        _missing = list(adata.var_names[_col_idx < 0])[:5]
+        print(f"WARNING: adata.raw.X found but {(_col_idx < 0).sum()} gene(s) in adata.var_names "
+              f"are absent from adata.raw.var_names (e.g. {_missing}) — skipping")
+
+if _raw_mode is None:
+    if _is_integer_like(adata.X):
+        _raw_mode = "adata_X"
+        print("min_count thresholding: using adata.X (detected as integer counts)")
+    else:
+        _raw_mode = "fallback"
+        if min_count > 0:
+            _warnings.warn(
+                f"\n  WARNING: --min_count={min_count} will be applied to the normalized layer "
+                f"'{count_layer}' because no raw integer count matrix was found "
+                f"(checked: --raw_layer, adata.raw.X, adata.X).\n"
+                f"  Values in '{count_layer}' are likely log-normalized, so the threshold "
+                f"does NOT correspond to a meaningful raw count cutoff.\n"
+                f"  Fix: store raw counts in a layer and pass --raw_layer <name>, or ensure "
+                f"adata.raw.X / adata.X contain raw integer counts.",
+                UserWarning, stacklevel=1,
+            )
+        else:
+            print(f"min_count thresholding: using normalized layer '{count_layer}' "
+                  f"(min_count=0 → 'expressed at all', semantically correct for log-normalized data)")
+
+
+def _binarize_gene_cell(adata_subset) -> np.ndarray:
+    """
+    Return a [genes × cells] binary numpy array for *adata_subset*.
+    Edge exists (1) if raw count > min_count, absent (0) otherwise.
+    Uses the best available count source determined at startup (_raw_mode).
+    """
+    if _raw_mode == "layer":
+        mat = adata_subset.layers[args.raw_layer]
+
+    elif _raw_mode == "raw_X":
+        # adata.raw.X rows follow adata.obs order; boolean-index the patient rows
+        obs_mask = adata.obs[patient_id].isin(adata_subset.obs[patient_id].unique()).values
+        mat = adata.raw.X[obs_mask, :][:, _raw_col_idx]
+
+    elif _raw_mode == "adata_X":
+        mat = adata_subset.X
+
+    else:  # 'fallback' — normalized count_layer
+        mat = adata_subset.layers[count_layer]
+
+    arr = (mat.toarray() if hasattr(mat, "toarray") else np.asarray(mat)).T.copy()
+    arr[arr <= min_count] = 0
+    arr[arr > min_count]  = 1
+    return arr
+
+
+#---------------------------------------------------------------
+#
 #            GENERATE HETEROGENEOUS PATIENT GRAPHS
 #
 #---------------------------------------------------------------
@@ -177,13 +345,11 @@ print("\nGENERATING PATIENT GRAPHS")
 for patient_name in files:
     print(f"    Processing patient: {patient_name}")
 
-    # Gene-cell adjacency: binarize expression matrix by count threshold
+    # Gene-cell adjacency: binarize expression matrix by count threshold.
+    # _binarize_gene_cell() applies min_count to raw counts (not log-normalized),
+    # using the source detected once at startup (_raw_mode).
     adata_subset = adata[adata.obs[patient_id].isin([patient_name])]
-    _layer = adata_subset.layers[count_layer]
-    transformed_matrix = (_layer.toarray() if hasattr(_layer, "toarray") else np.asarray(_layer)).T.copy()
-    gene_cell = transformed_matrix
-    gene_cell[gene_cell > min_count] = 1   # strictly greater than: zeros stay zero
-    gene_cell[gene_cell <= min_count] = 0
+    gene_cell = _binarize_gene_cell(adata_subset)
 
     # Gene-gene adjacency
     npz_path = os.path.join(connections_path, f"{patient_name}_gene_gene_connections.npz")
@@ -247,18 +413,10 @@ debuginfoStr('Build Graph finished')
 ################################################################
 
 file0 = f'sample_{sample_name}_epoch_{args.epochs}_n_hid_{args.n_hid}_nheads_{args.n_heads}_lr_01_n_batch{args.n_batch}'
-gene_dir  = args.result_dir + '/gene/'
-cell_dir  = args.result_dir + '/cell/'
 model_dir = args.result_dir + '/model/'
-att_dir   = args.result_dir + '/att/'
 loss_dir  = args.result_dir + '/loss/'
-inter_dir = args.result_dir + '/interpretability/'
-os.makedirs(gene_dir, exist_ok=True)
-os.makedirs(cell_dir, exist_ok=True)
 os.makedirs(model_dir, exist_ok=True)
-os.makedirs(att_dir, exist_ok=True)
 os.makedirs(loss_dir, exist_ok=True)
-os.makedirs(inter_dir, exist_ok=True)
 
 checkpoint_path = os.path.join(model_dir, 'checkpoint_latest.pt')
 
@@ -276,7 +434,7 @@ num_groups = int(metadata['group'].max()) + 1
 
 
 def stratified_split_graphs(patient_graphs, metadata_df, test_size=0.15, val_size=0.15, random_state=42):
-    meta_lookup = dict(zip(metadata_df[patient_id], metadata_df["group"]))
+    meta_lookup = dict(zip(metadata_df[patient_id].astype(str), metadata_df["group"]))
     patient_names = [pg["name"] for pg in patient_graphs]
     labels = [meta_lookup[name] for name in patient_names]
     n_classes = len(set(labels))
@@ -346,8 +504,8 @@ contrastive_loss_fn = nn.BCEWithLogitsLoss()
 classification_loss_fn = nn.CrossEntropyLoss()
 
 nb_epochs = args.epochs
-weight_contrastive = 0.1
-weight_classification = 0.9
+weight_contrastive = args.weight_contrastive
+weight_classification = args.weight_classification
 
 patience = args.patience
 counter = 0
@@ -384,13 +542,94 @@ if args.resume:
 #
 ################################################################
 
-def save_jobs_to_disk(graphs, gene_rate, cell_rate, cache_dir):
-    """Generate subgraph jobs for all patients and save each as a .pt file on CPU.
-    Skips patients whose cache file already exists."""
+def _pruned_cache_path(cache_dir, patient_name):
+    """Return the .pt path for the training job, encoding graph_pruning in the name.
+
+    Embedding the pruning rate prevents stale-cache collisions when --graph_pruning
+    is changed between runs.  Default (1.0) produces '{patient}.pt', which is also
+    the full-graph path, so no extra file is written when pruning is not used.
+    """
+    gp = args.graph_pruning
+    if abs(gp - 1.0) < 1e-9:
+        return os.path.join(cache_dir, f"{patient_name}.pt")
+    return os.path.join(cache_dir, f"{patient_name}_gp{gp:.2f}.pt")
+
+
+def _full_cache_path(cache_dir, patient_name):
+    """Return the .pt path for the full-graph (inference) job — always {patient}.pt."""
+    return os.path.join(cache_dir, f"{patient_name}.pt")
+
+
+def _job_to_tensors(job, graph):
+    """Convert a sub_sample() output tuple into the tensors saved in a .pt file."""
+    feature, time_info, edge_list, indxs, og_gene_indxs, og_cell_indxs = job
+    node_dict   = {}
+    node_feature = []
+    node_type    = []
+    edge_index   = []
+    edge_type_l  = []
+    edge_time_l  = []
+    node_num = 0
+    types = graph.get_types()
+    for t in types:
+        node_dict[t] = [node_num, len(node_dict)]
+        node_num += len(feature[t])
+    for t in types:
+        t_i = node_dict[t][1]
+        node_feature.insert(t_i, torch.tensor(feature[t], dtype=torch.float16))
+        node_type += [node_dict[t][1] for _ in range(len(feature[t]))]
+    edge_dict = {e[2]: i for i, e in enumerate(graph.get_meta_graph())}
+    edge_dict['self'] = len(edge_dict)
+    for target_type in edge_list:
+        for source_type in edge_list[target_type]:
+            for relation_type in edge_list[target_type][source_type]:
+                for ti, si in edge_list[target_type][source_type][relation_type]:
+                    tid = ti + node_dict[target_type][0]
+                    sid = si + node_dict[source_type][0]
+                    edge_index.append([sid, tid])
+                    edge_type_l.append(edge_dict.get(relation_type, 0))
+                    edge_time_l.append(120)
+
+    nf  = torch.cat((node_feature[0], node_feature[1]), 0)  # float16 on CPU
+    nt  = torch.IntTensor(node_type)
+    et  = torch.IntTensor(edge_time_l)
+    ei  = torch.LongTensor(edge_index).t()
+    ety = torch.IntTensor(edge_type_l)
+    return nf, nt, et, ei, ety, og_gene_indxs, og_cell_indxs
+
+
+def save_jobs_to_disk(graphs, cache_dir):
+    """Cache the graph jobs for every patient as .pt files on CPU.
+
+    Two files are written per patient when --graph_pruning < 1.0:
+      • {patient}_gp{rate}.pt  — pruned training graph (connectivity-biased):
+            cells   : uniform random sample of floor(graph_pruning × n_cells) cells.
+            genes   : ranked by connection count to the sampled cells; top
+                      floor(graph_pruning × n_genes) retained.
+      • {patient}.pt           — full graph, always kept for inference.
+
+    When --graph_pruning == 1.0 only {patient}.pt is written (same file serves both
+    purposes, identical to the previous behaviour).
+
+    Both files are generated while the graph objects are still in memory (before the
+    RAM-saving free step), so no re-reading of data is needed later.
+
+    The two augmentation views (aug1, aug2) are still generated online during
+    training by augment_subgraph(), providing fresh randomness every epoch.
+
+    Skips any file that already exists on disk.
+    """
+    gp = args.graph_pruning
+    use_pruning = gp < 1.0 - 1e-9
+
     for patient in graphs:
-        patient_name = patient['name']
-        cache_path = os.path.join(cache_dir, f"{patient_name}.pt")
-        if os.path.exists(cache_path):
+        patient_name  = patient['name']
+        train_path    = _pruned_cache_path(cache_dir, patient_name)
+        infer_path    = _full_cache_path(cache_dir, patient_name)
+        need_train    = not os.path.exists(train_path)
+        need_infer    = not os.path.exists(infer_path)
+
+        if not need_train and not need_infer:
             continue
 
         graph = patient['graph']
@@ -399,75 +638,60 @@ def save_jobs_to_disk(graphs, gene_rate, cell_rate, cache_dir):
         transformed_matrix = (_layer.toarray() if hasattr(_layer, "toarray") else np.asarray(_layer)).T
         gene_cell = transformed_matrix
 
-        jobs = []
-        gene_num = int(gene_cell.shape[0] * gene_rate)
-        cell_num = int(gene_cell.shape[1] * cell_rate)
-        jobs.append(sub_sample(graph, gene_cell, gene_cell.shape[1], gene_cell.shape[0], gene_cell.shape[0], gene_cell.shape[1], query=True))
-        jobs.append(sub_sample(graph, gene_cell, cell_num, gene_num, gene_cell.shape[0], gene_cell.shape[1]))
-        jobs.append(sub_sample(graph, gene_cell, cell_num, gene_num, gene_cell.shape[0], gene_cell.shape[1]))
+        n_genes = gene_cell.shape[0]
+        n_cells = gene_cell.shape[1]
 
-        formatted_jobs = []
-        for job in jobs:
-            feature, time_info, edge_list, indxs, og_gene_indxs, og_cell_indxs = job
-            node_dict = {}
-            node_feature = []
-            node_type = []
-            node_time = []
-            edge_index = []
-            edge_type = []
-            edge_time = []
-            node_num = 0
-            types = graph.get_types()
-            for t in types:
-                node_dict[t] = [node_num, len(node_dict)]
-                node_num += len(feature[t])
-            for t in types:
-                t_i = node_dict[t][1]
-                # Store as float16 on CPU to halve disk/RAM usage
-                node_feature.insert(t_i, torch.tensor(feature[t], dtype=torch.float16))
-                node_time += list(time_info[t])
-                node_type += [node_dict[t][1] for _ in range(len(feature[t]))]
-            edge_dict = {e[2]: i for i, e in enumerate(graph.get_meta_graph())}
-            edge_dict['self'] = len(edge_dict)
-            for target_type in edge_list:
-                for source_type in edge_list[target_type]:
-                    for relation_type in edge_list[target_type][source_type]:
-                        for ti, si in edge_list[target_type][source_type][relation_type]:
-                            tid = ti + node_dict[target_type][0]
-                            sid = si + node_dict[source_type][0]
-                            edge_index.append([sid, tid])
-                            edge_type.append(edge_dict.get(relation_type, 0))
-                            edge_time.append(120)
-            node_feature = torch.cat((node_feature[0], node_feature[1]), 0)  # float16 on CPU
-            node_type = torch.IntTensor(node_type)   # int32 on CPU
-            edge_time = torch.IntTensor(edge_time)   # int32 on CPU
-            edge_index = torch.LongTensor(edge_index).t()  # keep int64 (2 x E)
-            edge_type = torch.IntTensor(edge_type)   # int32 on CPU
-            formatted_jobs.append([node_feature, node_type, edge_time, edge_index, edge_type, og_gene_indxs, og_cell_indxs])
+        # --- Full-graph job (inference) ---
+        if need_infer:
+            full_job = sub_sample(graph, gene_cell,
+                                  n_cells, n_genes,
+                                  n_genes, n_cells,
+                                  query=True)
+            torch.save(list(_job_to_tensors(full_job, graph)), infer_path)
 
-        torch.save(formatted_jobs, cache_path)
+        # --- Pruned job (training) — only when graph_pruning < 1.0 ---
+        if use_pruning and need_train:
+            sampling_size = max(1, int(n_cells * gp))
+            gene_size     = max(1, int(n_genes * gp))
+            pruned_job = sub_sample(graph, gene_cell,
+                                    sampling_size, gene_size,
+                                    n_genes, n_cells,
+                                    query=False)
+            torch.save(list(_job_to_tensors(pruned_job, graph)), train_path)
 
 
-def load_patient_jobs(patient_name, cache_dir, device):
-    """Load one patient's jobs from disk and move tensors to device.
-    Casts float16 -> float32 and int32 -> int64 on load."""
-    cache_path = os.path.join(cache_dir, f"{patient_name}.pt")
-    formatted_jobs = torch.load(cache_path, map_location='cpu')
-    result = []
-    for job in formatted_jobs:
-        node_feature, node_type, edge_time, edge_index, edge_type, og_gene_indxs, og_cell_indxs = job
-        node_feature = node_feature.float().to(device)   # float16 -> float32
-        node_type    = node_type.long().to(device)       # int32 -> int64
-        edge_time    = edge_time.long().to(device)       # int32 -> int64
-        edge_index   = edge_index.to(device)             # already int64
-        edge_type    = edge_type.long().to(device)       # int32 -> int64
-        result.append([node_feature, node_type, edge_time, edge_index, edge_type, og_gene_indxs, og_cell_indxs])
-    return result
+def _load_job(cache_path, device):
+    """Load a .pt job file and cast tensors to the right dtype/device."""
+    nf, nt, et, ei, ety, og_gene_indxs, og_cell_indxs = torch.load(cache_path, map_location='cpu')
+    nf  = nf.float().to(device)    # float16 -> float32
+    nt  = nt.long().to(device)     # int32   -> int64
+    et  = et.long().to(device)     # int32   -> int64
+    ei  = ei.to(device)            # already int64
+    ety = ety.long().to(device)    # int32   -> int64
+    return nf, nt, et, ei, ety, og_gene_indxs, og_cell_indxs
 
 
-# Cache ALL patients to disk once before training
-print("Caching subgraph jobs to disk...")
-save_jobs_to_disk(patient_graphs, args.gene_rate, args.cell_rate, job_cache_dir)
+def load_patient_job(patient_name, cache_dir, device):
+    """Load the pruned training job for one patient (or the full job when not pruning)."""
+    return _load_job(_pruned_cache_path(cache_dir, patient_name), device)
+
+
+def load_full_patient_job(patient_name, cache_dir, device):
+    """Load the full-graph job for one patient — always used for inference."""
+    return _load_job(_full_cache_path(cache_dir, patient_name), device)
+
+
+# Cache the positive-graph job for every patient once before training.
+# When --graph_pruning < 1.0 a connectivity-biased subgraph is stored instead of
+# the full graph (connectivity-biased gene selection; uniform random cell sampling).
+# Subgraph augmentation views are generated online during training (augment_subgraph).
+_gp = args.graph_pruning
+if abs(_gp - 1.0) < 1e-9:
+    print("Caching full-graph jobs to disk...")
+else:
+    print(f"Caching graph jobs to disk (graph_pruning={_gp:.2f}: "
+          f"~{int(_gp*100)}% cells, top-connected ~{int(_gp*100)}% genes)...")
+save_jobs_to_disk(patient_graphs, job_cache_dir)
 debuginfoStr('Pre-generated jobs for all patients')
 
 # FIX 1+4: free the heavy Graph objects and adata expression layers now that all
@@ -506,28 +730,39 @@ for epoch in range(start_epoch, nb_epochs):
     epoch_start = time.time()
     gnn.train()
     random.shuffle(train_graphs)
+    # Patient batching: if the training set is larger than --batch_patients, draw a
+    # fresh random subset each epoch.  When the set is smaller it has no effect.
+    epoch_patients = train_graphs[:args.batch_patients]
     epoch_contrastive = 0.0
     epoch_classification = 0.0
     epoch_total = 0.0
 
-    for patient in train_graphs:
+    for patient in epoch_patients:
         patient_name = patient['name']
-        grp = metadata.loc[metadata[patient_id] == patient_name, 'group'].values
+        grp = metadata.loc[metadata[patient_id].astype(str) == patient_name, 'group'].values
         if len(grp) == 0:
             raise ValueError(f"Patient {patient_name} not found in metadata")
         group_id = int(grp[0])
         labels_class = torch.tensor([group_id], device=device, dtype=torch.long)
 
-        gnn_input = load_patient_jobs(patient_name, job_cache_dir, device)
+        # Load the cached full-graph (positive/query) job
+        nf, nt, et, ei, ety, _, _ = load_patient_job(patient_name, job_cache_dir, device)
+
+        # Generate two fresh random subgraph augmentation views for this training step.
+        # Using augment_subgraph() here (instead of pre-computed sub_sample jobs) means
+        # the model sees different random node subsets at every epoch, providing proper
+        # data augmentation diversity for the contrastive objective.
+        aug1 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
+        aug2 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
 
         with torch.autocast(device_type=device.type, enabled=use_amp):
             logits, ret_class = gnn.forward(
-                gnn_input[0][0], gnn_input[0][1], gnn_input[0][2], gnn_input[0][3], gnn_input[0][4],
-                gnn_input[1][0], gnn_input[1][1], gnn_input[1][2], gnn_input[1][3], gnn_input[1][4],
-                gnn_input[2][0], gnn_input[2][1], gnn_input[2][2], gnn_input[2][3], gnn_input[2][4]
+                nf,      nt,      et,      ei,      ety,       # full positive graph
+                *aug1,                                          # augmentation view 1
+                *aug2,                                          # augmentation view 2
             )
 
-            num_nodes = gnn_input[0][0].shape[0]
+            num_nodes = nf.shape[0]
             lbl_1 = torch.ones(1, num_nodes).to(device)
             lbl_2 = torch.zeros(1, num_nodes).to(device)
             lbl = torch.cat((lbl_1, lbl_2), dim=1)
@@ -545,14 +780,14 @@ for epoch in range(start_epoch, nb_epochs):
         epoch_classification += classification_loss.item()
         epoch_total += loss.item()
 
-        del gnn_input
+        del nf, nt, et, ei, ety, aug1, aug2
         if device.type == 'cuda':
             torch.cuda.empty_cache()
-        gc.collect()  # FIX 3: prompt Python GC to release freed tensors between patients
+        gc.collect()
 
-    epoch_contrastive /= len(train_graphs)
-    epoch_classification /= len(train_graphs)
-    epoch_total /= len(train_graphs)
+    epoch_contrastive /= len(epoch_patients)
+    epoch_classification /= len(epoch_patients)
+    epoch_total /= len(epoch_patients)
 
     training_losses.append(epoch_total)
     contrastive_losses.append(epoch_contrastive)
@@ -576,16 +811,18 @@ for epoch in range(start_epoch, nb_epochs):
             group_id = int(grp[0])
             labels_class = torch.tensor([group_id], device=device, dtype=torch.long)
 
-            gnn_input = load_patient_jobs(patient_name, job_cache_dir, device)
+            nf, nt, et, ei, ety, _, _ = load_patient_job(patient_name, job_cache_dir, device)
+            aug1 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
+            aug2 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
 
             with torch.autocast(device_type=device.type, enabled=use_amp):
                 logits, ret_class = gnn.forward(
-                    gnn_input[0][0], gnn_input[0][1], gnn_input[0][2], gnn_input[0][3], gnn_input[0][4],
-                    gnn_input[1][0], gnn_input[1][1], gnn_input[1][2], gnn_input[1][3], gnn_input[1][4],
-                    gnn_input[2][0], gnn_input[2][1], gnn_input[2][2], gnn_input[2][3], gnn_input[2][4]
+                    nf, nt, et, ei, ety,
+                    *aug1,
+                    *aug2,
                 )
 
-                num_nodes = gnn_input[0][0].shape[0]
+                num_nodes = nf.shape[0]
                 lbl_1 = torch.ones(1, num_nodes).to(device)
                 lbl_2 = torch.zeros(1, num_nodes).to(device)
                 lbl = torch.cat((lbl_1, lbl_2), dim=1)
@@ -604,7 +841,7 @@ for epoch in range(start_epoch, nb_epochs):
             val_correct += (predicted == true_label)
             val_total_count += 1
 
-            del gnn_input
+            del nf, nt, et, ei, ety, aug1, aug2
             if device.type == 'cuda':
                 torch.cuda.empty_cache()
             gc.collect()
@@ -666,7 +903,7 @@ loss_history = pd.DataFrame({
     "val_total": validation_losses
 })
 loss_history.to_csv(os.path.join(loss_dir, model0 + ".csv"), index=False)
-debuginfoStr('FloREN training finished')
+debuginfoStr('FLOREN training finished')
 
 ram_usage, vram_usage = get_memory_usage()
 print(f"Training complete | Best val loss: {best_model_loss:.4f} | "
@@ -686,17 +923,11 @@ torch.save(state, model_dir + final_model0)
 
 gene_dir       = args.result_dir + '/floren_gene_embeddings/'
 cell_dir       = args.result_dir + '/floren_cell_embeddings/'
-att_dir        = args.result_dir + '/floren_attention_embeddings/'
-patient_emb_dir       = args.result_dir + '/floren_patient_embeddings/'
-patient_emb_dir_split    = args.result_dir + '/floren_patient_embeddings/split/'
-patient_emb_dir_patients = args.result_dir + '/floren_patient_embeddings/patients/'
-patient_emb_dir_layers   = args.result_dir + '/floren_patient_embeddings/layers/'
+patient_emb_dir        = args.result_dir + '/floren_patient_embeddings/'
+patient_emb_dir_layers = args.result_dir + '/floren_patient_embeddings/layers/'
 os.makedirs(gene_dir, exist_ok=True)
 os.makedirs(cell_dir, exist_ok=True)
-os.makedirs(att_dir, exist_ok=True)
 os.makedirs(patient_emb_dir, exist_ok=True)
-os.makedirs(patient_emb_dir_split, exist_ok=True)
-os.makedirs(patient_emb_dir_patients, exist_ok=True)
 os.makedirs(patient_emb_dir_layers, exist_ok=True)
 
 # Load best saved model (use tracked path so resume runs find the original best)
@@ -723,25 +954,55 @@ gnn.eval()
 
 all_graphs = train_graphs + val_graphs + test_graphs
 
+################################################################
+#
+# EXPLANATIONS (see floren_explain.py for what each score means)
+#
+################################################################
+
+explain_dir = args.result_dir + '/floren_explanations/'
+os.makedirs(explain_dir, exist_ok=True)
+explain_full_graph = str(args.explain_full_graph).lower() in ('true', '1', 'yes')
+explain_supported = args.layer_type == 'hgt' and set_keep_att(gnn)
+if not explain_supported:
+    print(f"WARNING: explanations need --layer_type hgt (got '{args.layer_type}'); skipping them")
+
+_class_names = [str(c) for c in metadata[metadata_group].astype('category').cat.categories]
+explain_targets = make_targets(num_groups, device)
+print(describe_targets(_class_names))
+write_classes(explain_dir, _class_names)
+
+_split_of = {**{g['name']: 'train' for g in train_graphs},
+             **{g['name']: 'val' for g in val_graphs},
+             **{g['name']: 'test' for g in test_graphs}}
+_sample_view = uniform_view_sampler(args.gene_rate, args.cell_rate)
+
+_explain_summary = []
+
 _layer_accum = {n: {} for n in ['ssl', 'g32', 'l32', 'g64', 'l64', 'g128', 'l128', 'class']}
 
 print("\nSAVING PATIENT REPRESENTATIONS")
 for patient in all_graphs:
     patient_name = patient['name']
     print(f"    Saving patient: {patient_name}")
-    gnn_input = load_patient_jobs(patient_name, job_cache_dir, device)
-    edge_index = gnn_input[0][3]
+    # Inference always runs on the full graph regardless of --graph_pruning.
+    # load_full_patient_job() uses {patient}.pt which is always the complete graph.
+    nf, nt, et, ei, ety, og_gene_indxs, og_cell_indxs = load_full_patient_job(patient_name, job_cache_dir, device)
+    # Reseed per patient so the views (and the h_n shuffle) are reproducible
+    torch.manual_seed(args.explain_seed)
+    aug1 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
+    aug2 = augment_subgraph(nf, nt, et, ei, ety, args.gene_rate, args.cell_rate)
 
     with torch.no_grad():
         logits, ret_class = gnn.forward(
-            gnn_input[0][0], gnn_input[0][1], gnn_input[0][2], gnn_input[0][3], gnn_input[0][4],
-            gnn_input[1][0], gnn_input[1][1], gnn_input[1][2], gnn_input[1][3], gnn_input[1][4],
-            gnn_input[2][0], gnn_input[2][1], gnn_input[2][2], gnn_input[2][3], gnn_input[2][4]
+            nf, nt, et, ei, ety,
+            *aug1,
+            *aug2,
         )
-        att_full  = gnn.att_0.abs() + gnn.att_n.abs()
-        att_final = (att_full / 2).mean(axis=1)
-        cell_embs = (gnn.cells_0 + gnn.cells_n) / 2
-        gene_embs = (gnn.genes_0 + gnn.genes_n) / 2
+        # Node embeddings = clean full-graph pass h_0. The DGI corruption h_n is
+        # anti-aligned with h_0 and carries no node identity, so it is not mixed in.
+        cell_embs = gnn.cells_0
+        gene_embs = gnn.genes_0
         emb_nhid = _t2np(gnn.emb_104)
         g_32  = _t2np(gnn.g_32)
         l_32  = _t2np(gnn.l_32)
@@ -750,50 +1011,47 @@ for patient in all_graphs:
         g_128 = _t2np(gnn.g_128)
         l_128 = _t2np(gnn.l_128)
 
+    if explain_supported:
+        adata_subset = adata[adata.obs[patient_id].isin([patient_name])]
+        grp = metadata.loc[metadata[patient_id].astype(str) == patient_name, 'group'].values
+        row, mc = explain_patient(
+            gnn, (nf, nt, et, ei, ety), og_gene_indxs, og_cell_indxs,
+            adata_subset.var_names, adata_subset.obs_names, n_genes,
+            explain_targets, _class_names, explain_dir, patient_name,
+            label=_class_names[int(grp[0])] if len(grp) else '',
+            split=_split_of.get(patient_name, ''),
+            celltypes=({args.celltype_col: adata_subset.obs[args.celltype_col].values}
+                       if args.celltype_col is not None else None),
+            n_views=args.explain_views, n_ko_views=args.explain_ko_views,
+            full_graph=explain_full_graph,
+            seed=args.explain_seed, sample_view=_sample_view)
+        _explain_summary.append(row)
+        if mc is not None:
+            # Patient predictions/embeddings: average over the same view pairs instead
+            # of a single random pair (outputs: cat, classifier, g_32, l_32, ...).
+            (_cat, ret_class, _g32, _l32, _g64, _l64, _g128, _l128) = mc['mlp_mean']
+            emb_nhid, g_32, l_32, g_64, l_64, g_128, l_128 = (
+                _t2np(x) for x in (_cat, _g32, _l32, _g64, _l64, _g128, _l128))
+        del mc
+
     patient_embedding = np.concatenate(
         [arr.flatten() for arr in [emb_nhid, g_32, l_32, g_64, l_64, g_128, l_128, _t2np(ret_class)]]
     )
 
-    # Save edge attentions
-    positions = pd.DataFrame(_t2np(gnn_input[0][3].T))
-    df = pd.DataFrame(_t2np(att_final))
-    df2 = pd.concat([positions, df], axis=1)
-    df2.to_csv(os.path.join(att_dir, f"{patient_name}_edge_att.csv"), sep=",", index=True)
-
     adata_subset = adata[adata.obs[patient_id].isin([patient_name])]
 
-    # Save cell and gene embeddings
-    pd.DataFrame(_t2np(cell_embs), index=adata_subset.obs_names).to_csv(
+    # Full graph: rows are in job order; put them back in the original obs/var order.
+    _og_g = np.asarray(og_gene_indxs, dtype=np.int64)
+    _og_c = np.asarray(og_cell_indxs, dtype=np.int64)
+    _ce, _ge = _t2np(cell_embs), _t2np(gene_embs)
+    cell_embs = np.full((adata_subset.n_obs, _ce.shape[1]), np.nan, dtype=np.float32)
+    cell_embs[_og_c] = _ce
+    gene_embs = np.full((adata_subset.n_vars, _ge.shape[1]), np.nan, dtype=np.float32)
+    gene_embs[_og_g] = _ge
+    pd.DataFrame(cell_embs, index=adata_subset.obs_names).to_csv(
         os.path.join(cell_dir, f"{patient_name}_cell_embs.csv"))
-    pd.DataFrame(_t2np(gene_embs), index=adata_subset.var_names).to_csv(
+    pd.DataFrame(gene_embs, index=adata_subset.var_names).to_csv(
         os.path.join(gene_dir, f"{patient_name}_gene_embs.csv"))
-
-    # Save node attention scores
-    num_nodes = gnn_input[0][0].shape[0]
-    node_attention = np.zeros(num_nodes, dtype=np.float64)
-    np.add.at(node_attention, df2.iloc[:, 0].values.astype(int), df2.iloc[:, 2].values)
-    np.add.at(node_attention, df2.iloc[:, 1].values.astype(int), df2.iloc[:, 2].values)
-    genes_grad = node_attention[:n_genes]
-    cells_grad = node_attention[n_genes:]
-    patient_out = os.path.join(inter_dir, patient_name)
-    os.makedirs(patient_out, exist_ok=True)
-    pd.DataFrame(genes_grad, index=adata_subset.var_names).to_csv(
-        os.path.join(patient_out, "genes_atts.csv"))
-    pd.DataFrame(cells_grad, index=adata_subset.obs_names).to_csv(
-        os.path.join(patient_out, "cells_atts.csv"))
-
-    # Save per-patient split components (one file per layer per patient)
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_ssl.csv"),  emb_nhid, delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_g32.csv"),  g_32,     delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_l32.csv"),  l_32,     delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_g64.csv"),  g_64,     delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_l64.csv"),  l_64,     delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_g128.csv"), g_128,    delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_l128.csv"), l_128,    delimiter=",")
-    np.savetxt(os.path.join(patient_emb_dir_split, f"{patient_name}_emb_class.csv"), _t2np(ret_class), delimiter=",")
-
-    # Save concatenated embedding per patient in /patients/
-    np.savetxt(os.path.join(patient_emb_dir_patients, f"{patient_name}.csv"), patient_embedding, delimiter=",")
 
     # Accumulate layer vectors for the /layers/ CSVs (rows=patients, cols=dims)
     _layer_accum['ssl'][patient_name]   = emb_nhid.flatten()
@@ -809,16 +1067,44 @@ for patient in all_graphs:
     file_name = f'sample_{patient_name}_epoch_{args.epochs}_n_hid_{args.n_hid}_nheads_{args.n_heads}_lr_01_n_batch{args.n_batch}'
     np.savetxt(os.path.join(patient_emb_dir, f"{file_name}.csv"), patient_embedding, delimiter=",")
 
-    del gnn_input
+    del nf, nt, et, ei, ety, aug1, aug2
     if device.type == 'cuda':
         torch.cuda.empty_cache()
     gc.collect()
 
-print("Saved embeddings and attention scores for all patients")
+print("Saved embeddings and explanations for all patients")
+
+write_summary(_explain_summary, explain_dir, explain_targets)
 
 # Save /layers/ CSVs: one file per layer, rows=patients, columns=embedding dims
 for _lname, _rows in _layer_accum.items():
     _df = pd.DataFrame(_rows).T   # patients × dims
     _df.index.name = 'patient'
     _df.to_csv(os.path.join(patient_emb_dir_layers, f"layer_{_lname}.csv"))
-print(f"Saved per-layer patient matrices → {patient_emb_dir_layers}")
+print(f"Saved per-layer patient matrices -> {patient_emb_dir_layers}")
+
+################################################################
+#
+# ATTENTION x GRADIENT READOUTS -> <result_dir>/plots_att/ (floren_att.py)
+#
+################################################################
+
+if str(args.plots_att).lower() in ('true', '1', 'yes'):
+    if args.layer_type != 'hgt':
+        print(f"WARNING: plots_att needs --layer_type hgt (got '{args.layer_type}'); skipped")
+    else:
+        import floren_att
+        _att_cols = [c.strip() for c in (args.att_celltype_cols or args.celltype_col or '').split(',') if c.strip()]
+        _att_kw = dict(celltype_cols=_att_cols, reference=args.att_reference, views=args.att_views,
+                       job_cache_dir=job_cache_dir, adata_path=args.adata_path, overwrite=True)
+        _att_obs = adata.obs[list(dict.fromkeys([patient_id, metadata_group] + _att_cols))]
+        try:
+            floren_att.run_plots_att(args.result_dir, _att_obs, adata.var_names, patient_id, metadata_group,
+                                     model=gnn, device=device, **_att_kw)
+        except getattr(torch.cuda, "OutOfMemoryError", RuntimeError):
+            # full-graph gradients did not fit on the GPU: finish on the CPU; the patients scored before
+            # the OOM came from this model (the caches were cleared first) and are kept
+            print("plots_att: CUDA out of memory, continuing on the CPU")
+            torch.cuda.empty_cache()
+            floren_att.run_plots_att(args.result_dir, _att_obs, adata.var_names, patient_id, metadata_group,
+                                     model=gnn.cpu(), device=torch.device('cpu'), **dict(_att_kw, overwrite=False))

@@ -3,5 +3,9 @@
 test_output/
 data/Prior_Knowledge_PRECISEADS*.csv
 data/_pk_tmp/
-
 test_output/
+grn_benchmark/
+train/
+docs_methods/
+__pycache__/
+*.pyc

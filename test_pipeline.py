@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FloREN end-to-end test — measures wall time and peak RAM for every pipeline step.
+FLOREN end-to-end test — measures wall time and peak RAM for every pipeline step.
 
 Runs from the repository root directory.
 
@@ -39,7 +39,7 @@ DATA_DIR  = REPO_ROOT / "data"
 # ──────────────────────────────────────────────────────────────────────────────
 # CLI
 # ──────────────────────────────────────────────────────────────────────────────
-ap = argparse.ArgumentParser(description="FloREN end-to-end test")
+ap = argparse.ArgumentParser(description="FLOREN end-to-end test")
 ap.add_argument("--full",       action="store_true",
                 help="Use full epoch counts (AE=1000, GNN=100). Slow but realistic.")
 ap.add_argument("--output-dir", default=str(REPO_ROOT / "test_output"),
@@ -51,12 +51,11 @@ ap.add_argument("--skip-step1", action="store_true",
 ap.add_argument("--skip-step2", action="store_true",
                 help="Skip floren_training.py. Reuse existing output.")
 ap.add_argument("--skip-step3", action="store_true",
-                help="Skip floren_visualization.py.")
+                help="Skip the standalone plots_att rebuild (floren_att.py --plots_only).")
 cli = ap.parse_args()
 
 OUTPUT_DIR = Path(cli.output_dir)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-(OUTPUT_DIR / "plots").mkdir(exist_ok=True)
 
 AE_EPOCHS  = 1000 if cli.full else 50
 GNN_EPOCHS = 100  if cli.full else 10
@@ -192,7 +191,7 @@ def run_inprocess(label: str, fn):
 # ──────────────────────────────────────────────────────────────────────────────
 def _check_env():
     """
-    Verify that all packages required by the FloREN pipeline are importable and
+    Verify that all packages required by the FLOREN pipeline are importable and
     carry a minimum version where a floor is enforced.  Prints a table of
     PASS / FAIL / WARN lines and raises RuntimeError if any FAIL is found.
     """
@@ -361,6 +360,8 @@ else:
          "--metadata_group", "disease",
          "--cuda",           str(cli.cuda),
          "--min_count",      "0",
+         "--celltype_col",   "cell_type",
+         "--explain_views",  "200" if cli.full else "20",
          ],
     )
 
@@ -383,275 +384,63 @@ else:
          "--metadata_group", "disease",
          "--cuda",           str(cli.cuda),
          "--min_count",      "0",
+         "--celltype_col",   "cell_type",
+         "--explain_views",  "200" if cli.full else "20",
          "--resume",
          ],
     )
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# STEP 3 — Visualization  (floren_visualization.py)
+# STEP 3 — Output layout  (what training must and must not write)
+# ──────────────────────────────────────────────────────────────────────────────
+EXPECTED = ["model", "loss", "job_cache", "floren_patient_embeddings/layers", "floren_gene_embeddings",
+            "floren_cell_embeddings", "floren_explanations", "plots_att/_cache", "plots_att/scores",
+            "plots_att/cell_type", "plots_att/explain_summary.csv", "plots_att/explain_summary_all.csv",
+            "plots_att/gene_embedding_shift.pdf", "plots_att/README.txt", "plots_att/FLOREN_training.pdf",
+            "plots_att/FLOREN_umap.pdf", "plots_att/FLOREN_confusion_matrix.pdf"]
+NOT_WRITTEN = ["gene", "cell", "att", "interpretability", "floren_attention_embeddings",
+               "floren_patient_embeddings/split", "floren_patient_embeddings/patients", "plots", "plots_II"]
+
+
+def _check_layout():
+    missing = [d for d in EXPECTED if not (OUTPUT_DIR / d).exists()]
+    extra = [d for d in NOT_WRITTEN if (OUTPUT_DIR / d).exists()]
+    if missing or extra:
+        raise RuntimeError(f"missing: {missing}; should not exist: {extra}")
+    return f"{len(EXPECTED)} outputs present, {len(NOT_WRITTEN)} legacy folders absent"
+
+
+if cli.skip_step2:
+    print("\nStep 3 skipped (--skip-step2).")
+else:
+    run_inprocess("Step 3 — output layout (plots_att present, no plots / plots_II)", _check_layout)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# STEP 3b — plots_att rebuilt alone  (floren_att.py --plots_only)
 # ──────────────────────────────────────────────────────────────────────────────
 if cli.skip_step3:
-    print("\nStep 3 skipped (--skip-step3).")
+    print("\nStep 3b skipped (--skip-step3).")
 else:
-    # --epochs / --n_hid / --n_heads / --n_batch must match training (used to locate the saved model)
     run_subprocess(
-        "Step 3 — floren_visualization.py  (UMAP + attention plots)",
-        [PYTHON, "src/floren_visualization.py",
+        "Step 3b — floren_att.py --plots_only  (summaries + figures from the scores)",
+        [PYTHON, "src/floren_att.py",
          "--adata_path",     str(DATA_DIR / "binvignat_example.h5ad"),
-         "--output_path",    str(OUTPUT_DIR),
          "--result_dir",     str(OUTPUT_DIR),
          "--patient_id",     "patient_id",
          "--metadata_group", "disease",
-         "--epochs",         str(GNN_EPOCHS),
+         "--celltype_cols",  "cell_type",
+         "--plots_only",
          ],
     )
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 4 — Downstream analysis  (downstream.py functions imported in-process)
-# ──────────────────────────────────────────────────────────────────────────────
-print(f"\n{'━'*66}")
-print("  STEP 4 — downstream.py analysis functions")
-print('━'*66, flush=True)
-
-sys.path.insert(0, str(SRC_DIR))
-
-# ── load adata metadata (backed mode = no full matrix in RAM) ──────────────────
-import scanpy as sc
-adata_meta = sc.read_h5ad(str(DATA_DIR / "binvignat_example.h5ad"))
-gene_names  = list(adata_meta.var_names)
-patients    = list(adata_meta.obs["patient_id"].unique())
-
-# Build group_assignment: try adata.obs["disease"], fall back to name heuristic
-if "disease" in adata_meta.obs.columns:
-    _tmp = (adata_meta.obs[["patient_id", "disease"]]
-            .drop_duplicates("patient_id")
-            .set_index("patient_id")["disease"])
-    group_assignment = {p: str(_tmp.get(p, "Unknown")) for p in patients}
-else:
-    group_assignment = {p: ("RA" if "RA" in str(p) else "Control") for p in patients}
-
-del adata_meta
-
-groups        = sorted(set(group_assignment.values()))
-results_path  = str(OUTPUT_DIR)
-h5ad_path     = str(DATA_DIR / "binvignat_example.h5ad")
-gene_emb_dir  = str(OUTPUT_DIR / "floren_gene_embeddings")
-cell_emb_dir  = str(OUTPUT_DIR / "floren_cell_embeddings")
-att_dir_str   = str(OUTPUT_DIR / "floren_attention_embeddings")
-
-print(f"\n  Patients  : {patients}")
-print(f"  Groups    : {group_assignment}")
-print(f"  Gene count: {len(gene_names)}", flush=True)
-
-try:
-    ds = importlib.import_module("downstream")
-except Exception as exc:
-    print(f"\n  FAIL — could not import downstream.py: {exc}")
-    ds = None
-
-
-# 4-A ── Cell-type saliency ranking ────────────────────────────────────────────
-saliency_series = None
-if ds:
-    saliency_series = run_inprocess(
-        "Step 4a — cells_attention_ranking",
-        lambda: ds.cells_attention_ranking(
-            floren_results_path=results_path,
-            h5ad_path=h5ad_path,
-            celltype_col="cell_type",
-            sample_col="patient_id",
-            agg="mean",
-            top_n=10,
-        ),
-    )
-
-# 4-B ── Per-cell-type gene attention signatures ────────────────────────────────
-ct_gene_matrix = None
-if ds:
-    ct_gene_matrix = run_inprocess(
-        "Step 4b — gene_signatures",
-        lambda: ds.gene_signatures(
-            floren_results_path=results_path,
-            h5ad_path=h5ad_path,
-            gene_names=gene_names,
-            att_subdir="floren_attention_embeddings",
-            celltype_col="cell_type",
-            sample_col="patient_id",
-            top_n_genes=20,
-        ),
-    )
-
-# 4-C ── Differential cell-type abundance (Mann-Whitney) ───────────────────────
-if ds:
-    run_inprocess(
-        "Step 4c — differential_abundance_analysis",
-        lambda: ds.differential_abundance_analysis(
-            floren_results_path=results_path,
-            h5ad_path=h5ad_path,
-            group_assignment=group_assignment,
-            celltype_col="cell_type",
-            sample_col="patient_id",
-            agg="mean",
-            scale="both",
-        ),
-    )
-
-# 4-D ── Differential gene expression (embedding-space) ────────────────────────
-dge_result = None
-if ds:
-    dge_result = run_inprocess(
-        "Step 4d — run_differential_gene_expression",
-        lambda: ds.run_differential_gene_expression(
-            gene_embeddings_dir=gene_emb_dir,
-            gene_names=gene_names,
-            group_assignment=group_assignment,
-            map_to_symbols=False,
-            make_plots=True,
-            output_dir=str(OUTPUT_DIR / "plots"),
-        ),
-    )
-
-# 4-E ── Cell-type niche similarity heatmaps (cosine + pearson + euclidean) ────
-if ds:
-    run_inprocess(
-        "Step 4e — cell_niches_analysis",
-        lambda: ds.cell_niches_analysis(
-            cell_embeddings_dir=cell_emb_dir,
-            h5ad_path=h5ad_path,
-            group_assignment=group_assignment,
-            patient_col="patient_id",
-            celltype_col="cell_type",
-            output_pdf=str(OUTPUT_DIR / "plots" / "cell_niches_analysis.pdf"),
-            # default metrics = ("cosine", "euclidean", "pearson") — all three pages
-        ),
-    )
-
-# 4-F ── GRN Leiden community network ──────────────────────────────────────────
-# Note: with the small example dataset (6 patients, 50 AE epochs, grn_cutoff=0.5)
-# gene-gene edges are sparse; min_module_size=2 keeps at least paired communities.
-if ds:
-    try:
-        gene_results_df = None
-        if dge_result is not None:
-            gene_results_df = dge_result[0] if isinstance(dge_result, tuple) else dge_result
-        if gene_results_df is not None and "distance" in gene_results_df.columns:
-            gene_col = "gene" if "gene" in gene_results_df.columns else gene_results_df.index.name or "gene"
-            target_genes = list(
-                gene_results_df.sort_values("distance", ascending=False)
-                .head(40)
-                .index if gene_col not in gene_results_df.columns
-                else gene_results_df.sort_values("distance", ascending=False).head(40)[gene_col]
-            )
-        else:
-            target_genes = gene_names[:40]
-
-        gene_scores = {g: pd.Series(np.ones(len(target_genes)), index=target_genes)
-                       for g in groups}
-
-        run_inprocess(
-            "Step 4f — plot_grn_leiden_network",
-            lambda: ds.plot_grn_leiden_network(
-                att_dir=att_dir_str,
-                gene_names=gene_names,
-                target_genes=target_genes,
-                gene_scores=gene_scores,
-                group_assignment=group_assignment,
-                leiden_resolution=0.5,
-                min_module_size=2,
-                output_pdf=str(OUTPUT_DIR / "plots" / "GRN_leiden_test.pdf"),
-            ),
-        )
-    except Exception as exc:
-        _record("Step 4f — plot_grn_leiden_network", "SKIP", 0, 0,
-                note=f"Could not prepare inputs: {exc}")
-
-
-# 4-G ── Cell–Cell communication profiling ────────────────────────────────────
-if ds:
-    try:
-        import scanpy as _sc_g
-        _adata_g = _sc_g.read_h5ad(h5ad_path)
-        _meta_g = pd.DataFrame({
-            "celltype": _adata_g.obs["cell_type"].astype(str).values,
-            "patient":  _adata_g.obs["patient_id"].astype(str).values,
-        }, index=_adata_g.obs.index)
-        _meta_g["barcode"] = _meta_g["patient"] + "__" + _meta_g.index.astype(str)
-        del _adata_g
-
-        run_inprocess(
-            "Step 4g — cell_communication_profiling",
-            lambda: ds.cell_communication_profiling(
-                att_dir=att_dir_str,
-                cell_names_path=str(OUTPUT_DIR / "All_AUC_Cell_names.csv"),
-                meta=_meta_g,
-                gene_names=gene_names,
-                group_assignment=group_assignment,
-                output_pdf=str(OUTPUT_DIR / "plots" / "cell_communication_profiling.pdf"),
-            ),
-        )
-    except Exception as exc:
-        _record("Step 4g — cell_communication_profiling", "SKIP", 0, 0,
-                note=f"Could not prepare inputs: {exc}")
-
-
-# 4-H ── Immune network plot (bipartite cell-type + gene graph) ────────────────
-if ds:
-    try:
-        import networkx as _nx
-        _top_n_net = 15
-
-        if ct_gene_matrix is not None and not ct_gene_matrix.empty:
-            _gene_means_net = ct_gene_matrix.mean(axis=0)
-            _top_genes_net  = list(_gene_means_net.sort_values(ascending=False).head(_top_n_net).index)
-
-            _G_net = _nx.Graph()
-
-            # Cell-type nodes: size = normalized saliency
-            _sal_max = saliency_series.max() if saliency_series is not None and saliency_series.max() > 0 else 1.0
-            for _ct in ct_gene_matrix.index:
-                _s = float(saliency_series.get(_ct, 0.0)) / _sal_max if saliency_series is not None else 0.5
-                _G_net.add_node(_ct, size=_s)
-
-            # Gene nodes: size = normalized mean attention
-            _gene_max = float(_gene_means_net[_top_genes_net].max()) or 1.0
-            for _g in _top_genes_net:
-                _G_net.add_node(_g, size=float(_gene_means_net[_g]) / _gene_max)
-
-            # Cell-gene edges above 75th-percentile threshold
-            _flat = ct_gene_matrix[_top_genes_net].values.flatten()
-            _pos  = _flat[_flat > 0]
-            _thresh = float(np.percentile(_pos, 75)) if len(_pos) > 0 else 0.0
-            for _ct in ct_gene_matrix.index:
-                for _g in _top_genes_net:
-                    _w = float(ct_gene_matrix.at[_ct, _g])
-                    if _w >= _thresh:
-                        _G_net.add_edge(_ct, _g, weight=_w)
-
-            run_inprocess(
-                "Step 4h — immune_network_plot",
-                lambda: ds.immune_network_plot(
-                    G=_G_net,
-                    cell_nodes=list(ct_gene_matrix.index),
-                    gene_nodes=_top_genes_net,
-                    layout="kamada",
-                    save_path=str(OUTPUT_DIR / "plots" / "immune_network_plot.pdf"),
-                ),
-            )
-        else:
-            _record("Step 4h — immune_network_plot", "SKIP", 0, 0,
-                    note="ct_gene_matrix not available from step 4b")
-    except Exception as exc:
-        _record("Step 4h — immune_network_plot", "SKIP", 0, 0,
-                note=f"Could not prepare inputs: {exc}")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # FINAL REPORT
 # ──────────────────────────────────────────────────────────────────────────────
 print(f"\n\n{'═'*72}")
-print("  FloREN Pipeline Test Report")
+print("  FLOREN Pipeline Test Report")
 print('═'*72)
 
 df = pd.DataFrame(_report)

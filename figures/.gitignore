@@ -1,0 +1,4 @@
+paths_local.json
+output/
+.ipynb_checkpoints/
+__pycache__/

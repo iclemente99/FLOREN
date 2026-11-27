@@ -1,5 +1,5 @@
 """
-FloREN Pipeline — Python Example
+FLOREN Pipeline — Python Example
 =================================
 Shows how to run the full pipeline programmatically from a Python script
 instead of calling the scripts directly from the terminal.
@@ -54,7 +54,7 @@ subprocess.run(
 # ── Step 2 — Train HGT ────────────────────────────────────────────────────────
 # Trains the Heterogeneous Graph Transformer with a self-supervised contrastive
 # objective and a supervised classification head.
-# Output: patient/cell/gene embeddings and attention scores in OUTPUT/.
+# Output: model, patient/cell/gene embeddings, explanations and plots_att/ in OUTPUT/.
 
 print("\n" + "="*60)
 print("  STEP 2 — HGT training (floren_training.py)")
@@ -69,13 +69,16 @@ subprocess.run(
      "--patient_id",     PATIENT_ID,
      "--metadata_group", METADATA_GROUP,
      "--min_count",      str(MIN_COUNT),
+     "--celltype_col",   "cell_type",       # cell-type knockouts + plots_att cell-type rankings
+     # "--att_reference", "control",        # control class of a binary run (default: control-like name)
+     # "--att_celltype_cols", "cell_type,fine_type",   # several annotation levels for plots_att
      ],
     check=True,
 )
 
 # ── Step 2 (resume) ───────────────────────────────────────────────────────────
 # If the training above was interrupted (e.g. SLURM OOM or time limit),
-# uncomment the block below and re-run this script.  FloREN will pick up
+# uncomment the block below and re-run this script.  FLOREN will pick up
 # exactly where it stopped — no changes to the other steps are needed.
 #
 # subprocess.run(
@@ -93,183 +96,38 @@ subprocess.run(
 # )
 
 
-# ── Step 3 — Visualize ────────────────────────────────────────────────────────
-# Generates UMAP projections of patient/cell/gene embeddings and attention plots.
-# Output: PDF figures saved to OUTPUT/plots/.
+# ── Step 3 (optional) — Rebuild plots_att alone ───────────────────────────────
+# Step 2 already writes OUTPUT/plots_att/ (attention x gradient readouts of the trained model):
+#   binary run   plots_att/            T = z_case - z_control (control = --att_reference, else a control-like name)
+#   K classes    plots_att/<class>/    T_c = z_c - mean(z), one-vs-rest per class
+#   each: <celltype col>/cells_ranking.pdf/.csv, <celltype col>/gene_signature_10.pdf/.csv,
+#         gene_embedding_shift.pdf/.csv, explain_summary.csv, scores/ (per-patient node and edge scores)
+# Run floren_att.py to rebuild it (e.g. with other cell-type columns, or --plots_only for figures only).
+# Finished patients are skipped, so a rerun resumes.
 
 print("\n" + "="*60)
-print("  STEP 3 — Visualization (floren_visualization.py)")
+print("  STEP 3 — plots_att (floren_att.py, figures only)")
 print("="*60)
 
 subprocess.run(
-    [PYTHON, "src/floren_visualization.py",
+    [PYTHON, "src/floren_att.py",
      "--adata_path",     DATA,
-     "--output_path",    OUTPUT,
      "--result_dir",     OUTPUT,
      "--patient_id",     PATIENT_ID,
      "--metadata_group", METADATA_GROUP,
-     "--epochs",         str(GNN_EPOCHS),
+     "--celltype_cols",  "cell_type",
+     "--plots_only",
      ],
     check=True,
 )
 
-
-# ── Step 4 — Downstream analysis ──────────────────────────────────────────────
-# All downstream functions can be imported directly — no retraining required.
-# They read the embeddings and attention scores produced by Steps 1-3.
-
 print("\n" + "="*60)
-print("  STEP 4 — Downstream analysis (downstream.py)")
-print("="*60)
-
-sys.path.insert(0, "src")
-import scanpy as sc
-import pandas as pd
-import numpy as np
-from downstream import (
-    cells_attention_ranking,
-    gene_signatures,
-    differential_abundance_analysis,
-    run_differential_gene_expression,
-    cell_niches_analysis,
-    plot_grn_leiden_network,
-    cell_communication_profiling,
-    immune_network_plot,
-)
-
-adata = sc.read_h5ad(DATA)
-gene_names = list(adata.var_names)
-patients   = list(adata.obs[PATIENT_ID].unique())
-
-# Build group assignment from adata metadata
-_tmp = (adata.obs[[PATIENT_ID, METADATA_GROUP]]
-        .drop_duplicates(PATIENT_ID)
-        .set_index(PATIENT_ID)[METADATA_GROUP])
-group_assignment = {p: str(_tmp[p]) for p in patients}
-groups = sorted(set(group_assignment.values()))
-
-os.makedirs(os.path.join(OUTPUT, "plots"), exist_ok=True)
-
-# 4-A: rank cell types by mean attention saliency
-saliency = cells_attention_ranking(
-    floren_results_path = OUTPUT,
-    h5ad_path           = DATA,
-    celltype_col        = "cell_type",
-    sample_col          = PATIENT_ID,
-    agg                 = "mean",
-    top_n               = 15,
-)
-print("\nTop cell types by attention:\n", saliency.head(5))
-
-# 4-B: per-cell-type gene attention profiles
-ct_gene_matrix = gene_signatures(
-    floren_results_path = OUTPUT,
-    h5ad_path           = DATA,
-    gene_names          = gene_names,
-    celltype_col        = "cell_type",
-    sample_col          = PATIENT_ID,
-    top_n_genes         = 20,
-)
-
-# 4-C: differential cell-type abundance between groups
-differential_abundance_analysis(
-    floren_results_path = OUTPUT,
-    h5ad_path           = DATA,
-    group_assignment    = group_assignment,
-    celltype_col        = "cell_type",
-    sample_col          = PATIENT_ID,
-    agg                 = "mean",
-    scale               = "both",
-)
-
-# 4-D: differential gene expression in embedding space
-dge_result = run_differential_gene_expression(
-    gene_embeddings_dir = os.path.join(OUTPUT, "floren_gene_embeddings"),
-    gene_names          = gene_names,
-    group_assignment    = group_assignment,
-    make_plots          = True,
-    output_dir          = os.path.join(OUTPUT, "plots"),
-)
-
-# 4-E: cell-type niche similarity (cosine + Euclidean + Pearson)
-cell_niches_analysis(
-    cell_embeddings_dir = os.path.join(OUTPUT, "floren_cell_embeddings"),
-    h5ad_path           = DATA,
-    group_assignment    = group_assignment,
-    patient_col         = PATIENT_ID,
-    celltype_col        = "cell_type",
-    output_pdf          = os.path.join(OUTPUT, "plots", "cell_niches_analysis.pdf"),
-)
-
-# 4-F: GRN Leiden community network
-gene_results_df = dge_result[0] if isinstance(dge_result, tuple) else dge_result
-target_genes = (
-    list(gene_results_df.sort_values("distance", ascending=False).head(40).index)
-    if gene_results_df is not None and "distance" in gene_results_df.columns
-    else gene_names[:40]
-)
-gene_scores = {g: pd.Series(np.ones(len(target_genes)), index=target_genes) for g in groups}
-
-plot_grn_leiden_network(
-    att_dir          = os.path.join(OUTPUT, "floren_attention_embeddings"),
-    gene_names       = gene_names,
-    target_genes     = target_genes,
-    gene_scores      = gene_scores,
-    group_assignment = group_assignment,
-    leiden_resolution = 0.5,
-    min_module_size  = 2,
-    output_pdf       = os.path.join(OUTPUT, "plots", "GRN_leiden.pdf"),
-)
-
-# 4-G: cell-cell communication profiling
-meta = pd.DataFrame({
-    "celltype": adata.obs["cell_type"].astype(str).values,
-    "patient":  adata.obs[PATIENT_ID].astype(str).values,
-}, index=adata.obs.index)
-meta["barcode"] = meta["patient"] + "__" + meta.index.astype(str)
-
-cell_communication_profiling(
-    att_dir          = os.path.join(OUTPUT, "floren_attention_embeddings"),
-    cell_names_path  = os.path.join(OUTPUT, "All_AUC_Cell_names.csv"),
-    meta             = meta,
-    gene_names       = gene_names,
-    group_assignment = group_assignment,
-    output_pdf       = os.path.join(OUTPUT, "plots", "cell_communication_profiling.pdf"),
-)
-
-# 4-H: immune network plot (cell types + top genes as bipartite graph)
-import networkx as nx
-
-top_n      = 15
-gene_means = ct_gene_matrix.mean(axis=0)
-top_genes  = list(gene_means.sort_values(ascending=False).head(top_n).index)
-sal_max    = saliency.max() or 1.0
-gene_max   = float(gene_means[top_genes].max()) or 1.0
-
-G = nx.Graph()
-for ct in ct_gene_matrix.index:
-    G.add_node(ct, size=float(saliency.get(ct, 0.0)) / sal_max)
-for g in top_genes:
-    G.add_node(g, size=float(gene_means[g]) / gene_max)
-
-flat   = ct_gene_matrix[top_genes].values.flatten()
-pos    = flat[flat > 0]
-thresh = float(np.percentile(pos, 75)) if len(pos) > 0 else 0.0
-for ct in ct_gene_matrix.index:
-    for g in top_genes:
-        w = float(ct_gene_matrix.at[ct, g])
-        if w >= thresh:
-            G.add_edge(ct, g, weight=w)
-
-immune_network_plot(
-    G          = G,
-    cell_nodes = list(ct_gene_matrix.index),
-    gene_nodes = top_genes,
-    layout     = "kamada",
-    save_path  = os.path.join(OUTPUT, "plots", "immune_network_plot.pdf"),
-)
-
-print("\n" + "="*60)
-print("  FloREN pipeline complete.")
-print(f"  All outputs saved to: {os.path.abspath(OUTPUT)}")
+print("  FLOREN pipeline complete.")
+print(f"  Outputs in: {os.path.abspath(OUTPUT)}")
+print("    model/ loss/ job_cache/                      trained model, losses, patient graphs")
+print("    floren_patient_embeddings/layers/            patient x dims per layer (ssl, g/l 32-128, class)")
+print("    floren_gene_embeddings/ floren_cell_embeddings/   node embeddings per patient")
+print("    floren_explanations/                         per-patient node / edge explanations + summary")
+print("    plots_att/                                   attention x gradient readouts and figures")
+print("  The functions in src/downstream.py remain importable for custom analyses.")
 print("="*60)
