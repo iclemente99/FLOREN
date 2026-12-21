@@ -52,9 +52,10 @@ python benchmarking/run_benchmark.py ... --methods PULSAR SampleCLR FloREN   # G
 
 The environments are **not** stored in the repository: they are several GB and specific to
 each machine. [envs/setup_envs.sh](envs/setup_envs.sh) rebuilds them from the pinned
-specifications in [envs/](envs/), using the same versions as the published runs. It needs Linux
-(or an HPC login node) with internet, `git`, and [`uv`](https://github.com/astral-sh/uv) (installed
-automatically if missing).
+specifications in [envs/](envs/), using the same versions as the published runs. It runs on Linux
+(or an HPC login node) and on Windows from Git Bash, with internet, `git`, and
+[`uv`](https://github.com/astral-sh/uv) (installed automatically if missing). On Windows, SampleCLR
+gets the CUDA 13 build of torch 2.14.0 from the PyTorch index, because PyPI's Windows torch is CPU-only.
 
 ```bash
 module load R/4.5.2          # or any R >= 4.5 on PATH (GloScope + scFeatures)
@@ -80,6 +81,26 @@ FloREN also needs its prior-knowledge file unzipped once (main README, step 3) s
 To use an environment you built yourself, pass it explicitly:
 `--python floren=/path/to/hgt_env/bin/python` or `--rscript /path/to/Rscript`.
 
+### Test the installation
+
+[tests/run_tests.sh](tests/run_tests.sh) installs the environments, checks that each one imports its
+packages, and runs the **whole pipeline on a tiny synthetic dataset**: 24 donors × 80 cells × 300 real
+human genes, made by [tests/make_toy_data.py](tests/make_toy_data.py). The run uses `--quick`, i.e.
+2 epochs / 2 Optuna trials and few cells, so the scores mean nothing. Finally it checks that every
+configuration wrote an embedding with one finite row per donor, got AMI and ASW for disease, batch and
+sex, and that the figure exists. It prints PASS / FAIL / SKIP per configuration, with the end of the
+log for each failure.
+
+```bash
+bash benchmarking/tests/run_tests.sh                 # install + test everything (run it on a GPU node)
+bash benchmarking/tests/run_tests.sh --no-install    # environments already built
+bash benchmarking/tests/run_tests.sh MrVI GloScope   # only some methods
+```
+
+PULSAR is reported as SKIP when no GPU is visible (or with `--cpu-only`), and FloREN is skipped when
+`data/Prior_Knowledge_PRECISEADS.csv` has not been unzipped. Output goes to `benchmarking/tests/out/`
+(git-ignored). `--quick` can also be added to any `run_benchmark.py` call to test your own data.
+
 ---
 
 ## 2. Input
@@ -89,6 +110,10 @@ One cell-level `.h5ad` file with:
 * **raw integer counts**: `--counts auto` (the default) checks `layers["raw_counts"]`, then
   `layers["counts"]`, then `.raw.X`, then `.X`. Use `--counts <layer>` to choose one;
 * **gene symbols** as `var_names`, or `--gene-symbols <var column>`. PULSAR (UCE) and scFeatures need symbols;
+* **Ensembl ids**: FloREN's prior knowledge is keyed by Ensembl id. The best input has Ensembl
+  `var_names` plus `--gene-symbols <var column>`: both are then kept (symbols as names, Ensembl ids
+  in `var['gene_ids']`). A symbol-only object with a `var['gene_ids']` column works too. Without
+  Ensembl ids FloREN finds no gene-gene edges, and step 0 prints a note;
 * `obs` columns for the **sample** (`--sample`; several columns are joined, e.g. `--sample ind_cov batch_cov`),
   the **disease** label (must be constant within a sample), and optionally `--batch`, `--sex`,
   `--labels <more columns>` and `--celltype`;

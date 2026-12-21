@@ -112,6 +112,15 @@ def main():
         if args.gene_symbols not in a.var.columns:
             raise SystemExit(f"--gene-symbols {args.gene_symbols}: not a var column; var = {list(a.var.columns)}")
         var.index = pd.Index(a.var[args.gene_symbols].astype(str).values)
+        var["gene_ids"] = np.asarray(var_names.astype(str))
+    elif "gene_ids" in a.var.columns and len(a.var) == len(var):
+        var["gene_ids"] = a.var["gene_ids"].astype(str).values
+    has_ens = ("gene_ids" in var.columns and var["gene_ids"].str.startswith("ENSG").mean() > 0.5) \
+        or var.index.str.startswith("ENSG").mean() > 0.5
+    if not has_ens:
+        print("NOTE: no Ensembl ids found (var_names with --gene-symbols, or a var['gene_ids'] column). "
+              "FloREN's prior knowledge is keyed by Ensembl ids, so FloREN will find no gene-gene edges.",
+              flush=True)
     if np.mean(var.index.str.startswith("ENSG")) > 0.5:
         print("WARNING: most var_names look like Ensembl ids. PULSAR (UCE) and scFeatures need gene symbols: "
               "pass --gene-symbols <var column>.", flush=True)

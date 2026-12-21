@@ -4,7 +4,7 @@
 #   bash benchmarking/envs/setup_envs.sh                 # everything
 #   bash benchmarking/envs/setup_envs.sh bench mrvi r    # only some of them
 #
-# Environments  (created under benchmarking/.envs/, method code under benchmarking/.tools/)
+# Works on Linux, macOS and Windows (Git Bash). Environments  (created under benchmarking/.envs/, method code under benchmarking/.tools/)
 #   bench       Python 3.10  input preparation, AMI/ASW, plots, run_benchmark.py
 #   pulsar      Python 3.13  PULSAR + UCE 33-layer (uv.lock of the published runs; ~14 GB of UCE model files)
 #   mrvi        Python 3.10  scvi-tools 1.3.3 MRVI
@@ -37,7 +37,7 @@ CLOUDPRED_URL=https://github.com/bryanhe/CloudPred.git;  CLOUDPRED_COMMIT=c1126f
 SAMPLECLR_URL=https://github.com/sampleclr-iclr2026/SampleCLR.git; SAMPLECLR_COMMIT=918d812d80d766bc411cf42210831456f8b8bcb2
 
 # files edited on Windows may carry CRLF line endings
-sed -i 's/\r$//' "$BENCH"/methods/*.py "$BENCH"/methods/*.R "$BENCH"/*.py "$BENCH"/slurm/*.sh 2>/dev/null || true
+sed -i 's/\r$//' "$BENCH"/methods/*.py "$BENCH"/methods/*.R "$BENCH"/*.py "$BENCH"/slurm/*.sh "$BENCH"/tests/*.py "$BENCH"/tests/*.sh 2>/dev/null || true
 
 if ! command -v uv >/dev/null 2>&1; then export PATH="$HOME/.local/bin:$PATH"; fi
 if ! command -v uv >/dev/null 2>&1; then
@@ -50,14 +50,20 @@ clone() {  # clone <url> <dir> <commit>
   git -C "$2" checkout -q "$3"
 }
 
+is_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
+
+pybin() {  # pybin <venv dir>: its python (bin/python on Linux/macOS, Scripts/python.exe on Windows)
+  if [ -e "$1/bin/python" ]; then echo "$1/bin/python"; else echo "$1/Scripts/python.exe"; fi
+}
+
 venv() {  # venv <name> <python-version>; returns 1 if it already exists
-  if [ -x "$ENVS/$1/bin/python" ] && [ -f "$ENVS/$1/.ready" ]; then echo "[skip] $1 (exists)"; return 1; fi
+  if [ -f "$ENVS/$1/.ready" ]; then echo "[skip] $1 (exists)"; return 1; fi
   rm -rf "$ENVS/$1"; uv venv -q --python "$2" "$ENVS/$1"
 }
 
 setup_bench() {
   venv bench 3.10 || return 0
-  uv pip install -q --python "$ENVS/bench/bin/python" -r "$HERE/bench/requirements.txt"
+  uv pip install -q --python "$(pybin "$ENVS/bench")" -r "$HERE/bench/requirements.txt"
   touch "$ENVS/bench/.ready"
 }
 
@@ -68,21 +74,24 @@ setup_pulsar() {
   cp "$HERE/pulsar/pyproject.toml" "$HERE/pulsar/uv.lock" "$TOOLS/PULSAR/"   # torch 2.8.0+cu128, as in the paper runs
   (cd "$TOOLS/PULSAR" && uv sync --frozen -q && uv pip install -q -e .)
   echo "== UCE 33-layer model files (~14 GB, resumable)"
-  "$TOOLS/PULSAR/.venv/bin/python" "$BENCH/methods/download_uce_files.py" \
+  "$(pybin "$TOOLS/PULSAR/.venv")" "$BENCH/methods/download_uce_files.py" \
       --dest "$TOOLS/PULSAR/external/UCE/model_files" --workers 16
-  echo "== PULSAR weights (KuanP/PULSAR-pbmc, KuanP/PULSAR-aligned) -> $TOOLS/hf_cache"
-  HF_HOME="$TOOLS/hf_cache" "$TOOLS/PULSAR/.venv/bin/python" - <<'EOF'
+  echo "== PULSAR weights (KuanP/PULSAR-pbmc, KuanP/PULSAR-aligned) -> $TOOLS/hf_models"
+  # plain folders (local_dir), not the HF cache: the cache needs symlinks, which Windows refuses
+  # without Developer Mode
+  HF_HOME="$TOOLS/hf_cache" "$(pybin "$TOOLS/PULSAR/.venv")" - "$TOOLS/hf_models" <<'EOF'
+import sys
 from huggingface_hub import snapshot_download
 for m in ["KuanP/PULSAR-pbmc", "KuanP/PULSAR-aligned"]:
-    print(m, "->", snapshot_download(m))
+    print(m, "->", snapshot_download(m, local_dir=f"{sys.argv[1]}/{m.replace('/', '--')}"))
 EOF
-  ln -sfn "$TOOLS/PULSAR/.venv" "$ENVS/pulsar"
+  ln -sfn "$TOOLS/PULSAR/.venv" "$ENVS/pulsar" 2>/dev/null || true   # run_benchmark.py also finds .tools/PULSAR/.venv
   touch "$TOOLS/PULSAR/.venv/.ready"
 }
 
 setup_mrvi() {
   venv mrvi 3.10 || return 0
-  uv pip install -q --python "$ENVS/mrvi/bin/python" -r "$HERE/mrvi/requirements.txt" --index-strategy unsafe-best-match
+  uv pip install -q --python "$(pybin "$ENVS/mrvi")" -r "$HERE/mrvi/requirements.txt" --index-strategy unsafe-best-match
   touch "$ENVS/mrvi/.ready"
 }
 
@@ -91,8 +100,8 @@ setup_cloudpred() {
   clone "$CLOUDPRED_URL" "$TOOLS/CloudPred" "$CLOUDPRED_COMMIT"
   git -C "$TOOLS/CloudPred" apply --check "$HERE/cloudpred/cloudpred_compat.patch" 2>/dev/null \
     && git -C "$TOOLS/CloudPred" apply "$HERE/cloudpred/cloudpred_compat.patch"
-  uv pip install -q --python "$ENVS/cloudpred/bin/python" -r "$HERE/cloudpred/requirements.txt"
-  uv pip install -q --python "$ENVS/cloudpred/bin/python" --no-deps -e "$TOOLS/CloudPred"
+  uv pip install -q --python "$(pybin "$ENVS/cloudpred")" -r "$HERE/cloudpred/requirements.txt"
+  uv pip install -q --python "$(pybin "$ENVS/cloudpred")" --no-deps -e "$TOOLS/CloudPred"
   touch "$ENVS/cloudpred/.ready"
 }
 
@@ -107,14 +116,18 @@ setup_sampleclr() {
     git -C "$TOOLS/SampleCLR" apply --check "$HERE/sampleclr/sampleclr_published_runs.patch" 2>/dev/null \
       && git -C "$TOOLS/SampleCLR" apply "$HERE/sampleclr/sampleclr_published_runs.patch"
   fi
-  uv pip install -q --python "$ENVS/sampleclr/bin/python" -r "$HERE/sampleclr/requirements.txt"
-  uv pip install -q --python "$ENVS/sampleclr/bin/python" --no-deps -e "$TOOLS/SampleCLR"
+  uv pip install -q --python "$(pybin "$ENVS/sampleclr")" -r "$HERE/sampleclr/requirements.txt"
+  uv pip install -q --python "$(pybin "$ENVS/sampleclr")" --no-deps -e "$TOOLS/SampleCLR"
+  if is_windows; then   # PyPI's Windows torch is CPU-only; Linux torch 2.14.0 already ships CUDA 13
+    uv pip install -q --python "$(pybin "$ENVS/sampleclr")" --reinstall-package torch \
+      "torch==2.14.0+cu130" --index-url https://download.pytorch.org/whl/cu130
+  fi
   touch "$ENVS/sampleclr/.ready"
 }
 
 setup_pseudobulk() {
   venv pseudobulk 3.10 || return 0
-  uv pip install -q --python "$ENVS/pseudobulk/bin/python" -r "$HERE/pseudobulk/requirements.txt"
+  uv pip install -q --python "$(pybin "$ENVS/pseudobulk")" -r "$HERE/pseudobulk/requirements.txt"
   touch "$ENVS/pseudobulk/.ready"
 }
 

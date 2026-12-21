@@ -11,7 +11,9 @@ Usage:  python download_uce_files.py --dest <PULSAR>/external/UCE/model_files [-
 import argparse
 import json
 import tarfile
+import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -26,7 +28,9 @@ FILES = {  # figshare file id -> (name, bytes)
     43423236: ("33l_8ep_1024t_1280.torch", 5686283829),
 }
 CHUNK = 32 * 1024 * 1024
-URL = "https://ndownloader.figshare.com/files/{}"
+# figshare API endpoint: redirects to a short-lived signed storage URL; ndownloader.figshare.com now
+# answers scripted requests with 403
+URL = "https://api.figshare.com/v2/file/download/{}"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--workers", type=int, default=16)
@@ -40,8 +44,7 @@ lock = threading.Lock()
 def fetch(fid, path, start, end, state_path, done):
     for attempt in range(20):
         try:
-            r = requests.get(URL.format(fid), headers={"Range": f"bytes={start}-{end}",
-                             "User-Agent": "Mozilla/5.0"}, timeout=60)
+            r = requests.get(URL.format(fid), headers={"Range": f"bytes={start}-{end}"}, timeout=60)
             r.raise_for_status()
             data = r.content
             if len(data) != end - start + 1:
@@ -53,8 +56,9 @@ def fetch(fid, path, start, end, state_path, done):
                 done.add(start)
                 state_path.write_text(json.dumps(sorted(done)))
             return end - start + 1
-        except Exception as e:  # retry on throttling / network errors
+        except Exception as e:  # retry on throttling (403/429) / network errors, with a growing pause
             last = e
+            time.sleep(min(120, 5 * 2 ** min(attempt, 5)))
     raise RuntimeError(f"chunk {start} of {path.name} failed: {last}")
 
 
@@ -78,11 +82,20 @@ for fid, (name, size) in FILES.items():
     jobs += [(fid, path, s, min(s + CHUNK, size) - 1, state, done) for s in todo]
 
 total = sum(j[3] - j[2] + 1 for j in jobs)
-got = 0
+got, failed = 0, []
 with ThreadPoolExecutor(args.workers) as pool:
     for fut in as_completed([pool.submit(fetch, *j) for j in jobs]):
-        got += fut.result()
+        try:
+            got += fut.result()
+        except RuntimeError as e:  # keep going; the chunk is retried on the next run
+            failed.append(str(e))
+            continue
         print(f"{got / 1e9:.2f} / {total / 1e9:.2f} GB", flush=True)
+if failed:
+    print(f"{len(failed)} chunk(s) failed (figshare throttling?), e.g. {failed[0]}\n"
+          f"Re-run the same command (or setup_envs.sh pulsar) to fetch only the missing chunks; "
+          f"--workers 4 is gentler on figshare.", flush=True)
+    sys.exit(1)
 
 for fid, (name, size) in FILES.items():
     path, state = DEST / name, DEST / f"{name}.chunks.json"

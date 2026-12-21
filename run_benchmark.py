@@ -56,6 +56,18 @@ METHODS = {
 }
 NEEDS_BATCH = {"SampleCLR-bc", "SampleCLR-bc-sup"}
 
+# --quick: tiny settings that only check every step runs (used by tests/run_tests.sh); scores are meaningless
+QUICK = {
+    "PULSAR":     ["--resample_num", "2", "--sample_cell_num", "64", "--uce_batch_size", "16"],
+    "MrVI":       ["--max_epochs", "2", "--n_hvg", "0"],
+    "CloudPred":  ["--centers", "2", "--dim", "10"],
+    "SampleCLR":  ["--epochs1", "2", "--epochs2", "2", "--n_hvg", "200", "--cells_per_sample", "50", "100"],
+    "Pseudobulk": ["--n_trials", "2", "--n_estimators_max", "20"],
+    "FloREN":     ["--ae_epochs", "2", "--gnn_epochs", "2", "--patience", "2", "--n_batch", "2"],
+    "GloScope":   dict(N_PCS="10", N_HVG="200"),
+    "scFeatures": dict(FEATURE_TYPES="proportion_raw,pathway_mean"),
+}
+
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -82,6 +94,8 @@ def parse_args():
     r.add_argument("--only", choices=["prepare", "methods", "metrics", "plot"], default=None,
                    help="run a single step")
     r.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    r.add_argument("--quick", action="store_true",
+                   help="tiny settings (few epochs/trials) to test that every step runs; scores are meaningless")
     e = p.add_argument_group("environments")
     e.add_argument("--envs", type=Path, default=HERE / ".envs", help="folder made by envs/setup_envs.sh")
     e.add_argument("--tools", type=Path, default=HERE / ".tools", help="folder made by envs/setup_envs.sh")
@@ -97,10 +111,11 @@ def env_python(name: str, args) -> str:
     over = dict(s.split("=", 1) for s in args.python)
     if name in over:
         return over[name]
-    for rel in ("bin/python", "Scripts/python.exe"):
-        cand = args.envs / name / rel
-        if cand.exists():
-            return str(cand)
+    roots = [args.envs / name] + ([args.tools / "PULSAR" / ".venv"] if name == "pulsar" else [])
+    for root in roots:
+        for rel in ("bin/python", "Scripts/python.exe"):
+            if (root / rel).exists():
+                return str(root / rel)
     raise FileNotFoundError(f"environment '{name}' not found in {args.envs} "
                             f"(run envs/setup_envs.sh {name}, or pass --python {name}=<path>)")
 
@@ -141,15 +156,19 @@ def command(meth: str, cfgs: list[str], args):
         if rlib.exists():
             env["R_LIBS_USER"] = str(rlib)
         env.update(N_CORES=str(args.n_cores), SEED="0")
+        if args.quick:
+            env.update(QUICK[meth])
         return [rscript, str(M / spec["script"]), out], env
     cmd = [env_python(spec["env"], args), str(M / spec["script"]), "--out", out]
     if meth == "PULSAR":
-        cmd += ["--pulsar_home", str(args.tools / "PULSAR")]
+        cmd += ["--pulsar_home", str(args.tools / "PULSAR"), "--models_dir", str(args.tools / "hf_models")]
         env.update(HF_HOME=str(args.tools / "hf_cache"), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if meth == "Pseudobulk":
         cmd += ["--n_jobs", str(args.n_cores)]
     if meth not in ("CloudPred",):
         cmd += ["--configs", *cfgs]
+    if args.quick:
+        cmd += QUICK[meth]
     return cmd, env
 
 

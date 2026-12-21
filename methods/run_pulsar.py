@@ -34,6 +34,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--out", required=True, type=Path, help="benchmark output folder")
 p.add_argument("--pulsar_home", required=True, type=Path, help=".tools/PULSAR (with external/UCE)")
 p.add_argument("--configs", nargs="+", default=list(MODELS), choices=list(MODELS))
+p.add_argument("--models_dir", type=Path, default=None,
+               help="folder with KuanP--PULSAR-pbmc/ and KuanP--PULSAR-aligned/ (setup_envs.sh: .tools/hf_models)")
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--uce_batch_size", type=int, default=32)
 p.add_argument("--resample_num", type=int, default=10)
@@ -101,7 +103,10 @@ adata.obs["bench_sample"] = adata.obs["bench_sample"].astype(str)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 for cfg in args.configs:
-    model, info = PULSAR.from_pretrained(MODELS[cfg], output_loading_info=True)
+    local = args.models_dir / MODELS[cfg].replace("/", "--") if args.models_dir else None
+    src = str(local) if local is not None and (local / "config.json").exists() else MODELS[cfg]
+    print(f"[{cfg}] weights: {src}", flush=True)
+    model, info = PULSAR.from_pretrained(src, output_loading_info=True)
     assert not info["missing_keys"], info["missing_keys"]
     model = model.to(torch.bfloat16).eval()
     coll = extract_donor_embeddings_from_h5ad(

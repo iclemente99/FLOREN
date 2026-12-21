@@ -48,6 +48,8 @@ p.add_argument("--n_hvg", type=int, default=2000)
 p.add_argument("--batch_size", type=int, default=32)
 p.add_argument("--epochs1", type=int, default=100)
 p.add_argument("--epochs2", type=int, default=100)
+p.add_argument("--cells_per_sample", type=int, nargs=2, default=[1000, 2000],
+               help="min and max cells drawn per sample at each step")
 args = p.parse_args()
 
 cfg = json.loads((args.out / "input" / "config.json").read_text())
@@ -105,7 +107,7 @@ for name in args.configs:
                 dict(two_stages=False, stage_2="contrastive", stage1_val_metric="loss", stage2_val_metric="loss"))
     t0 = time.time()
     model = ContrastiveModel(adata=adata, sample_key="bench_sample", batch_size=batch_size, tasks=tasks,
-                             layer=LAYER, device=device, n_cells_per_sample=[1000, 2000],
+                             layer=LAYER, device=device, n_cells_per_sample=args.cells_per_sample,
                              train_ids=donor_ids, **model_cfg)
     model.train(num_epochs_stage1=args.epochs1, num_epochs_stage2=args.epochs2, verbose=False, **train_kw)
     ds = SamplesDataset(data=model.adata, unique_categories=[str(d) for d in donor_ids],
