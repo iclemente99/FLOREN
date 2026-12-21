@@ -2,7 +2,7 @@
 Checks the output folder of a test run: one embedding per configuration (one finite row per donor),
 AMI + ASW for every configuration x label, and the figure. Prints a PASS/FAIL/SKIP table.
 
-    python benchmarking/tests/check_outputs.py --out <test output> --expect <configs...> [--skipped <configs...>]
+    python tests/check_outputs.py --out <test output> --expect <configs...> [--skipped <configs...>]
 
 Exit code 0 only if every expected configuration passes.
 """

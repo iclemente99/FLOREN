@@ -1,7 +1,7 @@
 """
 FloREN sample-embedding benchmark: one command from an h5ad to AMI/ASW scores and figures.
 
-    python benchmarking/run_benchmark.py --h5ad data.h5ad --out results/ \
+    python run_benchmark.py --h5ad data.h5ad --out results/ \
         --sample donor_id --disease disease --batch batch --sex sex --celltype cell_type
 
 Steps
@@ -163,6 +163,8 @@ def command(meth: str, cfgs: list[str], args):
     if meth == "PULSAR":
         cmd += ["--pulsar_home", str(args.tools / "PULSAR"), "--models_dir", str(args.tools / "hf_models")]
         env.update(HF_HOME=str(args.tools / "hf_cache"), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    if meth == "FloREN":
+        cmd += ["--floren_home", str(args.tools / "FLOREN")]
     if meth == "Pseudobulk":
         cmd += ["--n_jobs", str(args.n_cores)]
     if meth not in ("CloudPred",):
@@ -186,6 +188,7 @@ def run_step(name, cmd, env, log_path: Path, dry: bool) -> tuple[str, float]:
         for line in proc.stdout:
             sys.stdout.write("    " + line)
             log.write(line)
+            log.flush()
         rc = proc.wait()
     return ("ok" if rc == 0 else f"failed (exit {rc})"), time.time() - t0
 

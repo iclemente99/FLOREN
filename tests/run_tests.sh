@@ -2,9 +2,9 @@
 # End-to-end test of the benchmark on a tiny synthetic dataset (24 donors x 80 cells x 300 genes).
 # Checks that every step runs; the scores of this run mean nothing.
 #
-#   bash benchmarking/tests/run_tests.sh                  # install envs, then test every method
-#   bash benchmarking/tests/run_tests.sh --no-install     # envs already built
-#   bash benchmarking/tests/run_tests.sh MrVI GloScope    # only some methods (their envs + bench)
+#   bash tests/run_tests.sh                  # install envs, then test every method
+#   bash tests/run_tests.sh --no-install     # envs already built
+#   bash tests/run_tests.sh MrVI GloScope    # only some methods (their envs + bench)
 #
 # Steps
 #   1. install    envs/setup_envs.sh for the environments needed (skipped with --no-install)
@@ -26,7 +26,6 @@ set -uo pipefail
 
 TESTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH="$(dirname "$TESTS")"
-REPO="$(dirname "$BENCH")"
 ENVS="${BENCH_ENVS:-$BENCH/.envs}"
 OUT="$TESTS/out"
 sed -i 's/\r$//' "$TESTS"/*.py "$TESTS"/*.sh 2>/dev/null || true
@@ -110,8 +109,8 @@ if [ $want_pulsar -eq 1 ] && [ -z "${SKIP_WHY[PULSAR]:-}" ]; then
   else echo "  GPU   $(nvidia-smi -L | head -1)"; fi
 fi
 want_floren=0; for m in "${METHODS[@]}"; do [ "$m" = FloREN ] && want_floren=1; done
-if [ $want_floren -eq 1 ] && [ -z "${SKIP_WHY[FloREN]:-}" ] && [ ! -f "$REPO/data/Prior_Knowledge_PRECISEADS.csv" ]; then
-  skip FloREN "data/Prior_Knowledge_PRECISEADS.csv missing (unzip it, main README step 3)"
+if [ $want_floren -eq 1 ] && [ -z "${SKIP_WHY[FloREN]:-}" ] && [ ! -f "$BENCH/.tools/FLOREN/data/Prior_Knowledge_PRECISEADS.csv" ]; then
+  skip FloREN ".tools/FLOREN not set up (bash envs/setup_envs.sh floren)"
 fi
 
 RUN=(); EXPECT=(); SKIPPED=()

@@ -1,4 +1,4 @@
-# Draws docs/benchmark_overview.png:  python benchmarking/docs/draw_overview.py benchmarking/docs/benchmark_overview.png
+# Draws docs/benchmark_overview.png:  python docs/draw_overview.py docs/benchmark_overview.png
 import sys, numpy as np, matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

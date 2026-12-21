@@ -1,16 +1,16 @@
 """
 FloREN-ssl and FloREN-softmax sample embeddings (runs in the `floren` env, Python 3.8; GPU recommended).
 
-Runs the FloREN code of this repository (src/floren_input.py, then src/floren_training.py) with
-the settings of the published immune runs:
+Runs the FloREN code (src/floren_input.py, then src/floren_training.py) of the FLOREN repository,
+cloned by envs/setup_envs.sh at a pinned commit into .tools/FLOREN, with the settings of the
+published immune runs:
   floren_input    autoencoder 150 epochs, GRN cutoff 0.7, count layer logcounts
   floren_training 150 epochs, early-stopping patience 100, n_hid 128, 8 heads, 25 sampled graphs
                   per epoch, 32 patients per batch, min_count 0, raw layer raw_counts,
                   supervised head on the disease column
   FloREN-ssl      floren_patient_embeddings/layers/layer_ssl.csv   (self-supervised embedding)
   FloREN-softmax  softmax of layers/layer_class.csv                 (class logits; supervised)
-Needs the prior-knowledge file data/Prior_Knowledge_PRECISEADS.csv (unzip it once, see the
-repository README, step 3).
+Needs <FLOREN>/data/Prior_Knowledge_PRECISEADS.csv, which setup_envs.sh unpacks.
 
 Outputs: <out>/methods/FloREN/{graphs,run}/..., <out>/embeddings/FloREN-ssl.csv, FloREN-softmax.csv
 """
@@ -25,13 +25,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-REPO = Path(__file__).resolve().parents[2]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True, type=Path)
 ap.add_argument("--configs", nargs="+", default=["FloREN-ssl", "FloREN-softmax"],
                 choices=["FloREN-ssl", "FloREN-softmax"])
-ap.add_argument("--data_path", type=Path, default=REPO / "data")
+ap.add_argument("--floren_home", type=Path, default=Path(__file__).resolve().parents[1] / ".tools" / "FLOREN",
+                help="clone of github.com/iclemente99/FLOREN (setup_envs.sh: .tools/FLOREN)")
+ap.add_argument("--data_path", type=Path, default=None, help="default: <floren_home>/data")
 ap.add_argument("--ae_epochs", type=int, default=150)
 ap.add_argument("--gnn_epochs", type=int, default=150)
 ap.add_argument("--grn_cutoff", type=float, default=0.7)
@@ -43,6 +44,10 @@ ap.add_argument("--batch_patients", type=int, default=32)
 ap.add_argument("--min_count", type=int, default=0)
 ap.add_argument("--cpu", action="store_true", help="force CPU (default: GPU 0 when available)")
 args = ap.parse_args()
+REPO = args.floren_home.resolve()
+args.data_path = args.data_path or REPO / "data"
+if not (REPO / "src" / "floren_training.py").exists():
+    sys.exit(f"FloREN code not found in {REPO}: run envs/setup_envs.sh floren (or pass --floren_home)")
 
 cfg = json.loads((args.out / "input" / "config.json").read_text())
 cells = (args.out / "input" / "cells.h5ad").resolve()
@@ -51,8 +56,8 @@ run = (args.out / "methods" / "FloREN" / "run").resolve()
 emb_dir = args.out / "embeddings"
 emb_dir.mkdir(parents=True, exist_ok=True)
 if not (args.data_path / "Prior_Knowledge_PRECISEADS.csv").exists():
-    sys.exit(f"{args.data_path / 'Prior_Knowledge_PRECISEADS.csv'} not found: unzip "
-             "data/Prior_Knowledge_PRECISEADS_compI_compII.zip first (README, step 3)")
+    sys.exit(f"{args.data_path / 'Prior_Knowledge_PRECISEADS.csv'} not found: run envs/setup_envs.sh floren, "
+             f"or python methods/unzip_prior_knowledge.py {REPO}")
 
 import torch  # noqa: E402
 

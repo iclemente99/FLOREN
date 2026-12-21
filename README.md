@@ -1,10 +1,21 @@
 # FloREN sample-embedding benchmark
 
 Everything needed to compare FloREN with the other sample (donor) embedding methods on **your own
-single-cell dataset**, in one command:
+single-cell dataset**, in one command.
+
+This branch (`floren-sample-benchmarking`) holds only the benchmark. FloREN itself lives on the
+[`main` branch](https://github.com/iclemente99/FLOREN): `envs/setup_envs.sh` downloads it at a fixed
+commit, like every other method, so this branch does not need the main code next to it.
 
 ```bash
-python benchmarking/run_benchmark.py --h5ad data.h5ad --out results/ \
+git clone -b floren-sample-benchmarking https://github.com/iclemente99/FLOREN.git FLOREN-benchmark
+cd FLOREN-benchmark
+```
+
+Then, from that folder:
+
+```bash
+python run_benchmark.py --h5ad data.h5ad --out results/ \
     --sample donor_id --disease disease --batch batch --sex sex --celltype cell_type
 ```
 
@@ -42,8 +53,8 @@ To keep GPU hours down, run the CPU methods in a CPU job and the three GPU metho
 both with the same `--out` folder (see [slurm/run_benchmark.sh](slurm/run_benchmark.sh)):
 
 ```bash
-python benchmarking/run_benchmark.py ... --skip PULSAR SampleCLR FloREN      # CPU job
-python benchmarking/run_benchmark.py ... --methods PULSAR SampleCLR FloREN   # GPU job
+python run_benchmark.py ... --skip PULSAR SampleCLR FloREN      # CPU job
+python run_benchmark.py ... --methods PULSAR SampleCLR FloREN   # GPU job
 ```
 
 ---
@@ -59,12 +70,12 @@ gets the CUDA 13 build of torch 2.14.0 from the PyTorch index, because PyPI's Wi
 
 ```bash
 module load R/4.5.2          # or any R >= 4.5 on PATH (GloScope + scFeatures)
-bash benchmarking/envs/setup_envs.sh            # all environments
-bash benchmarking/envs/setup_envs.sh bench r    # or only some
+bash envs/setup_envs.sh            # all environments
+bash envs/setup_envs.sh bench r    # or only some
 ```
 
-FloREN also needs its prior-knowledge file unzipped once (main README, step 3) so that
-`data/Prior_Knowledge_PRECISEADS.csv` exists.
+For FloREN, setup also unpacks its prior-knowledge table (`Prior_Knowledge_PRECISEADS.csv`, ~1 GB)
+from the zip on the `main` branch, so there is nothing to unzip by hand.
 
 | Environment | Python / R | Pinned from | Method code |
 |---|---|---|---|
@@ -75,7 +86,7 @@ FloREN also needs its prior-knowledge file unzipped once (main README, step 3) s
 | `sampleclr` | Python 3.10, torch 2.14.0 (CUDA 13) | [envs/sampleclr/requirements.txt](envs/sampleclr/requirements.txt) | [sampleclr-iclr2026/SampleCLR](https://github.com/sampleclr-iclr2026/SampleCLR) @ `918d812` + [sampleclr_published_runs.patch](envs/sampleclr/sampleclr_published_runs.patch) (discriminator fix needed by the batch-correction modes, seed 123: the code of the published runs) |
 | `pseudobulk` | Python 3.10, xgboost 2.0.3, optuna 5.0.0 | [envs/pseudobulk/requirements.txt](envs/pseudobulk/requirements.txt) | this folder |
 | `Rlib` | R 4.5 + Bioconductor 3.21 | [envs/r/install_r_pkgs.R](envs/r/install_r_pkgs.R) | GloScope 1.6.0, scFeatures 1.8.0 |
-| `floren` | Python 3.8, torch 1.13.1 | [../env/hgt_env.yml](../env/hgt_env.yml) (needs conda/mamba) | `../src/` of this repository |
+| `floren` | Python 3.8, torch 1.13.1 | `env/hgt_env.yml` of FLOREN `main` (needs conda/mamba) | [iclemente99/FLOREN](https://github.com/iclemente99/FLOREN) `main` @ `4380927` (code + prior-knowledge table) |
 
 `envs/*/freeze_hpc.txt` lists every package of the original HPC environments, for reference.
 To use an environment you built yourself, pass it explicitly:
@@ -92,13 +103,13 @@ sex, and that the figure exists. It prints PASS / FAIL / SKIP per configuration,
 log for each failure.
 
 ```bash
-bash benchmarking/tests/run_tests.sh                 # install + test everything (run it on a GPU node)
-bash benchmarking/tests/run_tests.sh --no-install    # environments already built
-bash benchmarking/tests/run_tests.sh MrVI GloScope   # only some methods
+bash tests/run_tests.sh                 # install + test everything (run it on a GPU node)
+bash tests/run_tests.sh --no-install    # environments already built
+bash tests/run_tests.sh MrVI GloScope   # only some methods
 ```
 
 PULSAR is reported as SKIP when no GPU is visible (or with `--cpu-only`), and FloREN is skipped when
-`data/Prior_Knowledge_PRECISEADS.csv` has not been unzipped. Output goes to `benchmarking/tests/out/`
+`envs/setup_envs.sh floren` has not been run. Output goes to `tests/out/`
 (git-ignored). `--quick` can also be added to any `run_benchmark.py` call to test your own data.
 
 ---
@@ -125,7 +136,7 @@ CP10K-log1p counts), `samples.csv` (one row per sample with the majority value o
 `config.json`. Re-running with the same `--out` but a different input or different columns
 stops with an error: use a new `--out` folder.
 
-All options: `python benchmarking/run_benchmark.py --help`.
+All options: `python run_benchmark.py --help`.
 
 ---
 
@@ -204,8 +215,8 @@ computed here: only the embeddings are needed for the scores.
   Embedding = **out-of-fold class probabilities**, so no sample is embedded by a model that saw its label.
 
 ### FloREN: `FloREN-ssl`, `FloREN-softmax` (GPU recommended)
-* `src/floren_input.py`: autoencoder **150 epochs**, GRN cutoff **0.7**, count layer `logcounts`.
-* `src/floren_training.py`: **150 epochs**, early-stopping patience 100, hidden 128, 8 heads,
+* FLOREN `src/floren_input.py`: autoencoder **150 epochs**, GRN cutoff **0.7**, count layer `logcounts`.
+* FLOREN `src/floren_training.py`: **150 epochs**, early-stopping patience 100, hidden 128, 8 heads,
   25 sampled graphs per epoch, 32 patients per batch, min_count 0, raw layer `raw_counts`,
   supervised head on `--disease`, cell-type knockouts on `--celltype` when given.
 * FloREN-ssl = self-supervised patient embedding (`layer_ssl.csv`). FloREN-softmax = softmax of the
@@ -260,5 +271,5 @@ selected embeddings but reuses trained models and caches in `methods/`. Delete
 --dry-run                    # print the commands without running them
 ```
 
-`python benchmarking/metrics.py --out results/` and `python benchmarking/plot.py --out results/`
+`python metrics.py --out results/` and `python plot.py --out results/`
 can also be run on their own (e.g. after adding embeddings computed elsewhere to `results/embeddings/`).

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # One-time setup of every environment the benchmark needs (Linux / HPC login node, needs internet).
 #
-#   bash benchmarking/envs/setup_envs.sh                 # everything
-#   bash benchmarking/envs/setup_envs.sh bench mrvi r    # only some of them
+#   bash envs/setup_envs.sh                 # everything
+#   bash envs/setup_envs.sh bench mrvi r    # only some of them
 #
-# Works on Linux, macOS and Windows (Git Bash). Environments  (created under benchmarking/.envs/, method code under benchmarking/.tools/)
+# Works on Linux, macOS and Windows (Git Bash). Environments  (created under .envs/, method code under .tools/)
 #   bench       Python 3.10  input preparation, AMI/ASW, plots, run_benchmark.py
 #   pulsar      Python 3.13  PULSAR + UCE 33-layer (uv.lock of the published runs; ~14 GB of UCE model files)
 #   mrvi        Python 3.10  scvi-tools 1.3.3 MRVI
@@ -12,20 +12,19 @@
 #   sampleclr   Python 3.10  SampleCLR (github.com/sampleclr-iclr2026/SampleCLR, pinned commit + patch)
 #   pseudobulk  Python 3.10  Pseudobulk and Pseudobulk-XGB
 #   r           R library    GloScope + scFeatures (needs R >= 4.5 on PATH, e.g. `module load R/4.5.2`)
-#   floren      Python 3.8   FloREN, from ../env/hgt_env.yml of this repository (needs conda/mamba)
+#   floren      Python 3.8   FloREN (github.com/iclemente99/FLOREN, pinned commit; env/hgt_env.yml, needs conda/mamba)
 #
 # Re-running is safe: finished environments are skipped (delete the folder to rebuild one).
 # Needs `uv` (installed into ~/.local/bin if missing) and `git`.
 #
 # SampleCLR: to use your own copy of the source instead of the pinned GitHub commit, set
-#   SAMPLECLR_REPO=/path/to/SampleCLR bash benchmarking/envs/setup_envs.sh sampleclr
+#   SAMPLECLR_REPO=/path/to/SampleCLR bash envs/setup_envs.sh sampleclr
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH="$(dirname "$HERE")"
 ENVS="${BENCH_ENVS:-$BENCH/.envs}"
 TOOLS="${BENCH_TOOLS:-$BENCH/.tools}"
-REPO_ROOT="$(dirname "$BENCH")"
 mkdir -p "$ENVS" "$TOOLS"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOLS/.uv_cache}"
 export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$TOOLS/.uv_python}"   # visible from compute nodes
@@ -34,6 +33,7 @@ export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$TOOLS/.uv_python}"   # v
 PULSAR_URL=https://github.com/snap-stanford/PULSAR.git;  PULSAR_COMMIT=7a806fe96221b9d0874661530e94e714879b6b43
 UCE_URL=https://github.com/snap-stanford/UCE.git;        UCE_COMMIT=9c416007be15ad6753dc84af4468c1dc10421ab9
 CLOUDPRED_URL=https://github.com/bryanhe/CloudPred.git;  CLOUDPRED_COMMIT=c1126f2e7af6e88ce22708599fc2cbb9b4f7e6af
+FLOREN_URL=https://github.com/iclemente99/FLOREN.git;     FLOREN_COMMIT=43809277dae94e26b7b409d2ec426b07de555286
 SAMPLECLR_URL=https://github.com/sampleclr-iclr2026/SampleCLR.git; SAMPLECLR_COMMIT=918d812d80d766bc411cf42210831456f8b8bcb2
 
 # files edited on Windows may carry CRLF line endings
@@ -44,10 +44,10 @@ if ! command -v uv >/dev/null 2>&1; then
   echo "== installing uv"; curl -LsSf https://astral.sh/uv/install.sh | sh; export PATH="$HOME/.local/bin:$PATH"
 fi
 
-clone() {  # clone <url> <dir> <commit>
-  if [ ! -d "$2/.git" ]; then git clone -q "$1" "$2"; fi
-  git -C "$2" fetch -q origin "$3" 2>/dev/null || true
-  git -C "$2" checkout -q "$3"
+clone() {  # clone <url> <dir> <commit>; Git LFS files are not needed (FLOREN's example h5ad) and skipped
+  if [ ! -d "$2/.git" ]; then GIT_LFS_SKIP_SMUDGE=1 git clone -q "$1" "$2"; fi
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$2" fetch -q origin "$3" 2>/dev/null || true
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$2" checkout -q -f "$3"
 }
 
 is_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
@@ -140,10 +140,14 @@ setup_r() {
 }
 
 setup_floren() {
-  if [ -f "$ENVS/floren/.ready" ]; then echo "[skip] floren (exists)"; return 0; fi
+  # FloREN code + prior knowledge: github.com/iclemente99/FLOREN (main branch), pinned commit
+  clone "$FLOREN_URL" "$TOOLS/FLOREN" "$FLOREN_COMMIT"
+  local py; py="$(pybin "$ENVS/bench")"; [ -e "$py" ] || py="$(command -v python3 || command -v python)"
+  "$py" "$BENCH/methods/unzip_prior_knowledge.py" "$TOOLS/FLOREN"
+  if [ -f "$ENVS/floren/.ready" ]; then echo "[skip] floren env (exists)"; return 0; fi
   local conda_bin; conda_bin="$(command -v mamba || command -v conda || true)"
-  [ -n "$conda_bin" ] || { echo "[warn] floren skipped: needs conda or mamba (env/hgt_env.yml)"; return 0; }
-  "$conda_bin" env create -q -p "$ENVS/floren" -f "$REPO_ROOT/env/hgt_env.yml"
+  [ -n "$conda_bin" ] || { echo "[warn] floren env skipped: needs conda or mamba (FLOREN env/hgt_env.yml)"; return 0; }
+  "$conda_bin" env create -q -p "$ENVS/floren" -f "$TOOLS/FLOREN/env/hgt_env.yml"
   touch "$ENVS/floren/.ready"
 }
 

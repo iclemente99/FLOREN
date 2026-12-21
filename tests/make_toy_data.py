@@ -1,7 +1,7 @@
 """
 Minimal synthetic dataset for the benchmark tests: 24 donors x 80 cells x 300 real human genes.
 
-    python benchmarking/tests/make_toy_data.py <out.h5ad>
+    python tests/make_toy_data.py <out.h5ad>
 
 * genes: 300 real genes (tests/toy_genes.csv: Ensembl id + symbol), so that UCE/PULSAR, scFeatures
   pathways and FloREN's prior knowledge (keyed by Ensembl id) all find them.
