@@ -2,10 +2,16 @@
 Step 0 of the benchmark: build one standardised cell-level h5ad that every method reads.
 
 Input : any h5ad with raw integer counts (in a layer, in .raw, or in .X) and gene symbols.
+        Three inputs can be pointed at explicitly, so every method reads the same matrices:
+          --counts      raw integer counts           (layer name, 'raw', 'X' or 'auto')
+          --normalized  normalised counts            (layer name, 'raw', 'X' or 'compute' = CP10K + log1p)
+          --pca         cell PCA, e.g. Harmony-corrected (obsm key, 'auto' = obsm['X_pca'] if present,
+                        or 'none' = methods compute their own)
 Output: <out>/input/cells.h5ad
-            X                    = log-normalised counts (library size 1e4, log1p)
+            X                    = the normalised counts
             layers["raw_counts"] = raw integer counts (float32 CSR)
-            layers["logcounts"]  = same as X (FloREN, SampleCLR and Pseudobulk-XGB read this layer)
+            layers["logcounts"]  = the normalised counts (float32 CSR)
+            obsm["X_pca"]        = the cell PCA, when one was given (or found with --pca auto)
             obs                  = the sample id (column "bench_sample"), every label column,
                                    the cell-type column (if given)
         <out>/input/samples.csv  one row per sample: majority value of every label column,
@@ -45,6 +51,12 @@ def parse_args():
     p.add_argument("--counts", default="auto",
                    help="where the raw counts are: a layer name, 'raw', 'X', or 'auto' "
                         "(layers['raw_counts'] / layers['counts'], then .raw, then .X)")
+    p.add_argument("--normalized", default="compute",
+                   help="where the normalised counts are: a layer name, 'raw', 'X', or 'compute' "
+                        "(library size 1e4 + log1p of the raw counts; default)")
+    p.add_argument("--pca", default="auto",
+                   help="cell PCA to use (e.g. Harmony-corrected): an obsm key, 'auto' "
+                        "(obsm['X_pca'] if present) or 'none' (each method computes its own)")
     p.add_argument("--gene-symbols", default=None,
                    help="var column with gene symbols, if var_names are Ensembl ids")
     p.add_argument("--min-cells", type=int, default=0, help="drop samples with fewer cells")
@@ -71,6 +83,32 @@ def pick_counts(a: ad.AnnData, where: str):
     return a.layers[where], a.var_names, f"layers['{where}']"
 
 
+def pick_normalized(a: ad.AnnData, where: str, genes: pd.Index):
+    """Normalised matrix for the genes of the raw counts (columns re-ordered/subset by name)."""
+    if where == "raw":
+        if a.raw is None:
+            raise SystemExit("--normalized raw, but the object has no .raw")
+        M, names, src = a.raw.X, a.raw.var_names, ".raw.X"
+    elif where == "X":
+        M, names, src = a.X, a.var_names, ".X"
+    elif where in a.layers:
+        M, names, src = a.layers[where], a.var_names, f"layers['{where}']"
+    else:
+        raise SystemExit(f"--normalized {where}: layer not found; layers = {list(a.layers)}")
+    M = sp.csr_matrix(M, dtype=np.float32)
+    names = pd.Index(names.astype(str))
+    if not names.equals(genes):
+        missing = genes.difference(names)
+        if len(missing):
+            raise SystemExit(f"--normalized {src} lacks {len(missing)} gene(s) of the raw counts "
+                             f"(e.g. {list(missing[:5])})")
+        M = M[:, names.get_indexer(genes)]
+    probe = M.data[:2_000_000]
+    if probe.size and np.allclose(probe, np.round(probe)) and probe.max() > 20:
+        print(f"WARNING: {src} looks like integer counts, not normalised values", flush=True)
+    return M, src
+
+
 def majority(obs: pd.DataFrame, col: str) -> tuple[pd.Series, pd.Series]:
     s = obs[col].astype("string")
     g = s.groupby(obs[SAMPLE], observed=True)
@@ -86,6 +124,7 @@ def main():
     labels = list(dict.fromkeys([args.disease] + ([args.batch] if args.batch else []) + args.labels))
     cfg = dict(source=str(args.h5ad.resolve()), sample_cols=args.sample, disease=args.disease,
                batch=args.batch, labels=labels, celltype=args.celltype, counts=args.counts,
+               normalized=args.normalized, pca=args.pca,
                gene_symbols=args.gene_symbols, min_cells=args.min_cells, sample_col=SAMPLE)
     if not args.force and cells_path.exists() and cfg_path.exists():
         if json.loads(cfg_path.read_text()) == cfg:
@@ -107,6 +146,8 @@ def main():
     probe = X.data[:2_000_000]
     if probe.size and (probe.min() < 0 or not np.allclose(probe, np.round(probe))):
         raise SystemExit(f"{source} does not look like raw integer counts; point --counts at the raw counts")
+    L, norm_source = (None, "computed: library size 1e4 + log1p") if args.normalized == "compute" else \
+        pick_normalized(a, args.normalized, pd.Index(var_names.astype(str)))
     var = pd.DataFrame(index=pd.Index(var_names.astype(str)))
     if args.gene_symbols:
         if args.gene_symbols not in a.var.columns:
@@ -135,9 +176,16 @@ def main():
     for c in needed:
         if c not in args.sample or c in labels or c == args.celltype:
             obs[c] = a.obs[c].astype(str).replace({"nan": np.nan}).values
-    # an existing cell PCA is kept: SampleCLR uses it as-is and FloREN's GRN step reads it
-    # (as in the published runs); without one, SampleCLR computes its own
-    obsm = {"X_pca": np.asarray(a.obsm["X_pca"], dtype=np.float32)} if "X_pca" in a.obsm else {}
+    # cell PCA (e.g. Harmony-corrected): SampleCLR and GloScope use it as their cell space and FloREN's
+    # GRN step reads it; with none, each of them computes its own
+    pca_key = ("X_pca" if "X_pca" in a.obsm else None) if args.pca == "auto" else \
+        (None if args.pca == "none" else args.pca)
+    if pca_key is not None and pca_key not in a.obsm:
+        raise SystemExit(f"--pca {pca_key}: not in obsm; obsm = {list(a.obsm)}")
+    obsm = {"X_pca": np.asarray(a.obsm[pca_key], dtype=np.float32)} if pca_key else {}
+    pca_source = f"obsm['{pca_key}'] {obsm['X_pca'].shape[1]} dims" if pca_key else "none (methods compute their own)"
+    if pca_key and not np.isfinite(obsm["X_pca"]).all():
+        raise SystemExit(f"obsm['{pca_key}'] has non-finite values")
     del a
 
     n_cells = obs[SAMPLE].value_counts()
@@ -146,6 +194,7 @@ def main():
         dropped = int((n_cells < args.min_cells).sum())
         print(f"min_cells={args.min_cells}: dropping {dropped} sample(s), {int((~keep).sum()):,} cells")
         obs, X = obs.loc[keep], X[keep]
+        L = L[keep] if L is not None else None
         obsm = {k: v[keep] for k, v in obsm.items()}
         n_cells = obs[SAMPLE].value_counts()
 
@@ -157,20 +206,22 @@ def main():
     if obs[args.disease].isna().any():
         raise SystemExit(f"'{args.disease}' has missing values")
 
-    rs = np.asarray(X.sum(axis=1)).ravel()
-    rs[rs == 0] = 1
-    L = sp.diags(1e4 / rs) @ X
-    L.data = np.log1p(L.data)
-    L = sp.csr_matrix(L, dtype=np.float32)
+    if L is None:
+        rs = np.asarray(X.sum(axis=1)).ravel()
+        rs[rs == 0] = 1
+        L = sp.diags(1e4 / rs) @ X
+        L.data = np.log1p(L.data)
+        L = sp.csr_matrix(L, dtype=np.float32)
 
     for c in obs.columns:
         obs[c] = obs[c].astype("category")
     out = ad.AnnData(X=L, obs=obs, var=var, layers={"raw_counts": X, "logcounts": L}, obsm=obsm)
     out.obs_names_make_unique()
     out.var_names_make_unique()
-    out.uns["benchmark_input"] = {k: (v if v is not None else "") for k, v in cfg.items()} | {"counts_from": source}
+    out.uns["benchmark_input"] = {k: (v if v is not None else "") for k, v in cfg.items()} | {"counts_from": source, "normalized_from": norm_source, "pca_from": pca_source}
     print(f"Writing {cells_path}: {out.n_obs:,} cells x {out.n_vars:,} genes, "
-          f"{obs[SAMPLE].nunique()} samples (counts from {source})", flush=True)
+          f"{obs[SAMPLE].nunique()} samples\n  raw counts : {source}\n  normalised : {norm_source}\n"
+          f"  cell PCA   : {pca_source}", flush=True)
     out.write_h5ad(cells_path)
 
     samples = pd.DataFrame(index=pd.Index(sorted(n_cells.index), name=SAMPLE))

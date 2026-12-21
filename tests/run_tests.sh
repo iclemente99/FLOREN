@@ -128,7 +128,7 @@ mkdir -p "$OUT"
 hdr "4. run_benchmark.py --quick  (${RUN[*]:-no methods})"
 T0=$SECONDS
 args=(--h5ad "$OUT/toy.h5ad" --out "$OUT" --sample donor_id --disease disease --batch batch --sex sex
-      --celltype cell_type --gene-symbols symbol --quick --n-cores "${SLURM_CPUS_PER_TASK:-4}")
+      --celltype cell_type --gene-symbols symbol --counts counts --normalized lognorm --pca X_pca_harmony --quick --n-cores "${SLURM_CPUS_PER_TASK:-4}")
 if [ ${#RUN[@]} -eq 0 ]; then
   echo "No method can run (all skipped above): nothing to test."; exit 1
 fi

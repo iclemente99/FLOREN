@@ -81,7 +81,15 @@ def parse_args():
     g.add_argument("--sex", default=None, help="obs column with sex (scored like any other label)")
     g.add_argument("--labels", nargs="*", default=[], help="any other sample-level obs columns to score")
     g.add_argument("--celltype", default=None, help="obs column with cell types (needed by scFeatures)")
-    g.add_argument("--counts", default="auto", help="raw counts: layer name, 'raw', 'X' or 'auto'")
+    g.add_argument("--counts", default="auto",
+                   help="where the RAW counts are: layer name, 'raw', 'X' or 'auto' "
+                        "(layers raw_counts/counts, then .raw, then .X)")
+    g.add_argument("--normalized", default="compute",
+                   help="where the NORMALISED counts are: layer name, 'raw', 'X' or 'compute' "
+                        "(library size 1e4 + log1p of the raw counts; default)")
+    g.add_argument("--pca", default="auto",
+                   help="cell PCA, e.g. Harmony-corrected: obsm key (e.g. X_pca_harmony), 'auto' "
+                        "(obsm['X_pca'] if present) or 'none' (each method computes its own)")
     g.add_argument("--gene-symbols", default=None, help="var column with gene symbols if var_names are Ensembl")
     g.add_argument("--min-cells", type=int, default=0, help="drop samples with fewer cells")
     r = p.add_argument_group("what to run")
@@ -204,6 +212,7 @@ def main():
         labels = list(dict.fromkeys(([args.sex] if args.sex else []) + args.labels))
         cmd = [py, str(M / "prepare_input.py"), "--h5ad", str(args.h5ad), "--out", str(args.out),
                "--sample", *args.sample, "--disease", args.disease, "--counts", args.counts,
+               "--normalized", args.normalized, "--pca", args.pca,
                "--min-cells", str(args.min_cells)]
         cmd += ["--batch", args.batch] if args.batch else []
         cmd += ["--labels", *labels] if labels else []

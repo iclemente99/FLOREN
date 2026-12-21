@@ -120,6 +120,11 @@ One cell-level `.h5ad` file with:
 
 * **raw integer counts**: `--counts auto` (the default) checks `layers["raw_counts"]`, then
   `layers["counts"]`, then `.raw.X`, then `.X`. Use `--counts <layer>` to choose one;
+* **normalised counts** (optional): `--normalized <layer>` (or `raw` / `X`). By default
+  (`--normalized compute`) they are computed from the raw counts: library size 1e4 + log1p;
+* **cell PCA** (optional), e.g. Harmony-corrected: `--pca <obsm key>` such as `--pca X_pca_harmony`.
+  `--pca auto` (the default) uses `obsm["X_pca"]` if present, and `--pca none` lets each method
+  compute its own;
 * **gene symbols** as `var_names`, or `--gene-symbols <var column>`. PULSAR (UCE) and scFeatures need symbols;
 * **Ensembl ids**: FloREN's prior knowledge is keyed by Ensembl id. The best input has Ensembl
   `var_names` plus `--gene-symbols <var column>`: both are then kept (symbols as names, Ensembl ids
@@ -128,11 +133,25 @@ One cell-level `.h5ad` file with:
 * `obs` columns for the **sample** (`--sample`; several columns are joined, e.g. `--sample ind_cov batch_cov`),
   the **disease** label (must be constant within a sample), and optionally `--batch`, `--sex`,
   `--labels <more columns>` and `--celltype`;
-* optionally `obsm["X_pca"]`. If present it is kept: SampleCLR uses it as-is and FloREN's GRN step
-  reads it, as in the published runs.
 
-The input file is never modified. Step 0 writes `results/input/cells.h5ad` (raw counts and
-CP10K-log1p counts), `samples.csv` (one row per sample with the majority value of each label) and
+```bash
+python run_benchmark.py --h5ad data.h5ad --out results/ --sample donor_id --disease disease \
+    --batch batch --sex sex --celltype cell_type \
+    --counts counts --normalized logcounts --pca X_pca_harmony
+```
+
+Which input each method reads:
+
+| Input | Option | Used by |
+|---|---|---|
+| raw counts | `--counts` | MrVI, PULSAR (UCE), CloudPred (its own log + PCA), Pseudobulk, SampleCLR and FloREN (gene selection / raw layer) |
+| normalised counts | `--normalized` | Pseudobulk-XGB, GloScope (when there is no PCA), scFeatures, FloREN, SampleCLR (when there is no PCA) |
+| cell PCA | `--pca` | SampleCLR, GloScope, FloREN (GRN step); without one SampleCLR and GloScope compute a PCA from the normalised counts |
+
+MrVI, PULSAR and CloudPred always start from the raw counts, as their methods require.
+
+The input file is never modified. Step 0 writes `results/input/cells.h5ad` (raw counts in
+`layers["raw_counts"]`, normalised counts in `layers["logcounts"]`, the cell PCA in `obsm["X_pca"]`), `samples.csv` (one row per sample with the majority value of each label) and
 `config.json`. Re-running with the same `--out` but a different input or different columns
 stops with an error: use a new `--out` folder.
 
@@ -177,7 +196,8 @@ computed here: only the embeddings are needed for the scores.
   (the training donors' disease labels were used to fit it).
 
 ### GloScope: `GloScope` (CPU, R)
-* Raw counts → library size 1e4 + log1p → **top 2000 genes by variance** → **PCA 50** (irlba, centred, not scaled).
+* Cell space: the **cell PCA** from `--pca` (first 50 dims) when there is one; otherwise the normalised
+  counts (`--normalized`) → **top 2000 genes by variance** → **PCA 50** (irlba, centred, not scaled).
 * `GloScope::gloscope()` with its defaults (**GMM** densities, **KL** divergence) → sample × sample divergence
   (saved in `results/methods/GloScope/gmm_divergence.csv`).
 * Embedding = **2-D `MASS::isoMDS`** of the divergence matrix (what `GloScope::plotMDS(k = 2)` does).
@@ -191,15 +211,16 @@ computed here: only the embeddings are needed for the scores.
 | SampleCLR-bc-sup | batch correction + classification of `--disease` |
 | SampleCLR-sup | classification of `--disease` |
 
-* Input: `obsm["X_pca"]` if the input has one. Otherwise HVG (seurat_v3 on raw counts, top 2000,
-  batch-aware) → log-normalised → scale (max 10) → **PCA 50** (arpack), computed once and shared by all configurations.
+* Input: the **cell PCA** from `--pca`, used as-is. Without one: HVG (seurat_v3 on raw counts, top 2000,
+  batch-aware) → normalised counts (`--normalized`) → scale (max 10) → **PCA 50** (arpack), computed once
+  and shared by all configurations.
 * Model `large` ([envs/sampleclr/large.json](envs/sampleclr/large.json)): 16 layers, hidden 128,
   8 aggregator heads, 192-d output, XSampleCLR loss (temperature 0.1).
 * **1000–2000 cells** sampled per sample, batch size 32 (lowered to n_samples/2 when there are fewer
   than 32 samples), **100 + 100 epochs** (the supervised / batch configurations: contrastive stage, then joint stage).
 
 ### scFeatures: `scFeatures` (CPU, R; needs `--celltype`)
-* Raw counts → library size 1e4 + log1p → `scFeatures(type = "scrna", species = "Homo sapiens")`,
+* Normalised counts (`--normalized`; default library size 1e4 + log1p) → `scFeatures(type = "scrna", species = "Homo sapiens")`,
   one call per feature type. A failing type is logged in `results/methods/scFeatures/feature_types.csv` and skipped.
 * The **13 scRNA feature types**: proportion_raw, proportion_logit, proportion_ratio, gene_mean_celltype,
   gene_prop_celltype, gene_cor_celltype, pathway_gsva, pathway_mean, pathway_prop, CCI,

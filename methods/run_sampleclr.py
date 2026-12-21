@@ -7,9 +7,10 @@ SampleCLR sample embeddings, four task configurations (runs in the `sampleclr` e
   SampleCLR-sup      tasks = {classification: [<disease>]}
 
 Settings of the published runs:
-  * input: the cells' obsm['X_pca'] when the input h5ad has one (used as-is); otherwise a 50-PC PCA:
-    HVG (seurat_v3 on raw counts, top 2000, batch-aware when a batch column exists) ->
-    log-normalised HVG matrix -> scale (max 10) -> PCA 50 (arpack); cached once in
+  * input: the cell PCA chosen with --pca (obsm['X_pca'] of the prepared input, e.g. Harmony-corrected;
+    used as-is); without one a 50-PC PCA: HVG (seurat_v3 on raw counts, top 2000, batch-aware when a
+    batch column exists) -> normalised counts of those genes (layers['logcounts'], from --normalized)
+    -> scale (max 10) -> PCA 50 (arpack); cached once in
     <out>/methods/SampleCLR/X_pca.npz and shared by every configuration
   * model "large" (envs/sampleclr/large.json): 16 layers, hidden 128, 8 aggregator heads,
     192-d output, XSampleCLR loss (temperature 0.1)

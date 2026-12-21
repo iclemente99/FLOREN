@@ -7,7 +7,9 @@ Minimal synthetic dataset for the benchmark tests: 24 donors x 80 cells x 300 re
   pathways and FloREN's prior knowledge (keyed by Ensembl id) all find them.
   var_names = Ensembl ids, var['symbol'] = gene symbols  -> run with --gene-symbols symbol
 * donors: disease case/control (12/12) x batch b1/b2 x sex F/M, fully crossed
-* cells: 4 cell types (T, B, Mono, NK) with marker genes; raw integer counts in layers['counts']
+* cells: 4 cell types (T, B, Mono, NK) with marker genes; raw integer counts in layers['counts'],
+  normalised counts in layers['lognorm'] and a 20-dim cell PCA in obsm['X_pca_harmony'], to test
+  --counts counts --normalized lognorm --pca X_pca_harmony
 * signal: an interferon program up in cases, a global shift per batch
 Only meant to check that every step runs, not to rank methods.
 """
@@ -60,7 +62,14 @@ def main(out: str):
     o = pd.DataFrame(obs, columns=["donor_id", "disease", "batch", "sex", "cell_type"],
                      index=[f"cell{i:05d}" for i in range(len(obs))])
     var = pd.DataFrame({"symbol": sym}, index=genes.index.astype(str))
-    a = ad.AnnData(X=X.copy(), obs=o, var=var, layers={"counts": X})
+    rs = np.asarray(X.sum(axis=1)).ravel()
+    norm = sp.csr_matrix(sp.diags(1e4 / np.maximum(rs, 1)) @ X, dtype=np.float32)
+    norm.data = np.log1p(norm.data)
+    dense = norm.toarray()
+    dense -= dense.mean(0)
+    u, s, _ = np.linalg.svd(dense, full_matrices=False)
+    a = ad.AnnData(X=X.copy(), obs=o, var=var, layers={"counts": X, "lognorm": norm},
+                   obsm={"X_pca_harmony": (u[:, :20] * s[:20]).astype(np.float32)})
     a.X.data = np.log1p(a.X.data)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     a.write_h5ad(out)

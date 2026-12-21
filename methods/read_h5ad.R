@@ -26,6 +26,16 @@ read_var_names <- function(path) {
   as.character(rhdf5::h5read(path, paste0("/var/", key)))
 }
 
+has_obsm <- function(path, key) {
+  info <- rhdf5::h5ls(path, recursive = TRUE)
+  any(info$group == "/obsm" & info$name == key)
+}
+
+read_obsm <- function(path, key) {               # dense cells x dims matrix
+  m <- rhdf5::h5read(path, paste0("/obsm/", key))
+  t(m)                                           # rhdf5 returns the transpose of the numpy array
+}
+
 read_layer_csr <- function(path, layer) {
   node <- paste0("/layers/", layer)
   shape <- as.integer(rhdf5::h5readAttributes(path, node)[["shape"]])

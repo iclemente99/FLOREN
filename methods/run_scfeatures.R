@@ -4,7 +4,8 @@
 #   Rscript run_scfeatures.R <out>          (run_benchmark.py calls it for you)
 #
 # Settings of the published runs:
-#   raw counts -> library size 1e4 + log1p -> scFeatures(type = "scrna", species = "Homo sapiens")
+#   normalised counts (layers['logcounts'], from --normalized; default library size 1e4 + log1p)
+#   -> scFeatures(type = "scrna", species = "Homo sapiens")
 #   one call per feature type (a failing type is logged and skipped), the 13 scRNA types:
 #     proportion_raw, proportion_logit, proportion_ratio, gene_mean_celltype, gene_prop_celltype,
 #     gene_cor_celltype, pathway_gsva, pathway_mean, pathway_prop, CCI,
@@ -39,7 +40,7 @@ cells <- file.path(out, "input", "cells.h5ad")
 work <- file.path(out, "methods", "scFeatures"); dir.create(work, recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(out, "embeddings"), showWarnings = FALSE)
 
-X <- read_layer_csr(cells, "raw_counts")
+X <- read_layer_csr(cells, "logcounts")   # normalised counts
 colnames(X) <- read_var_names(cells)
 sample_ids <- read_obs_column(cells, "bench_sample")
 ct <- read_obs_column(cells, cfg$celltype)
@@ -54,8 +55,6 @@ write.csv(data.frame(cell_type = ct_levels, scfeatures_label = ct_safe), file.pa
 ct <- ct_safe[match(ct, ct_levels)]
 
 X <- as(X, "CsparseMatrix")
-rs <- Matrix::rowSums(X); rs[rs == 0] <- 1
-X@x <- log1p(X@x / rs[X@i + 1L] * 1e4)
 X_t <- Matrix::t(X); rm(X); invisible(gc())             # genes x cells, as scFeatures expects
 cat(sprintf("%d genes x %d cells, %d samples, %d cell types\n", nrow(X_t), ncol(X_t), length(donor_ids),
             length(ct_levels)))

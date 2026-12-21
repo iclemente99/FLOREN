@@ -4,8 +4,10 @@
 #   Rscript run_gloscope.R <out>            (run_benchmark.py calls it for you)
 #
 # Settings of the published runs:
-#   raw counts -> library size 1e4 + log1p -> top 2000 genes by variance -> PCA 50 (irlba,
-#   centred, not scaled) -> GloScope::gloscope() with its defaults (GMM densities, KL
+#   cell space = the input's cell PCA (obsm['X_pca'], e.g. Harmony-corrected, from --pca), first N_PCS
+#   dims; without one: normalised counts (layers['logcounts'], from --normalized) -> top 2000 genes by
+#   variance -> PCA 50 (irlba, centred, not scaled)
+#   -> GloScope::gloscope() with its defaults (GMM densities, KL
 #   divergence) -> sample x sample divergence -> MASS::isoMDS(k = 2) (what GloScope::plotMDS does)
 #   embedding = the 2 MDS coordinates. GloScope does not use batch or disease labels.
 # Environment variables: N_CORES (default 1), SEED (0), N_PCS (50), N_HVG (2000)
@@ -29,26 +31,27 @@ work <- file.path(out, "methods", "GloScope"); dir.create(work, recursive = TRUE
 dir.create(file.path(out, "embeddings"), showWarnings = FALSE)
 
 cat("Reading", cells, "\n")
-X <- read_layer_csr(cells, "raw_counts")
 sample_ids <- read_obs_column(cells, "bench_sample")
 donor_ids <- sort(unique(sample_ids))
-cat(sprintf("%d cells x %d genes, %d samples\n", nrow(X), ncol(X), length(donor_ids)))
-
-# normalise (library size 1e4, log1p) on the CSC slots of cells x genes
-X <- as(X, "CsparseMatrix")
-rs <- Matrix::rowSums(X); rs[rs == 0] <- 1
-X@x <- log1p(X@x / rs[X@i + 1L] * 1e4)
-
-# top-N variance genes
-if (ncol(X) > N_HVG) {
-  mu <- Matrix::colMeans(X); X2 <- X; X2@x <- X2@x^2
-  v <- Matrix::colMeans(X2) - mu^2; rm(X2)
-  X <- X[, order(v, decreasing = TRUE)[seq_len(N_HVG)]]
+if (has_obsm(cells, "X_pca")) {
+  emb <- read_obsm(cells, "X_pca")
+  emb <- emb[, seq_len(min(N_PCS, ncol(emb))), drop = FALSE]
+  cat(sprintf("Cell space: input obsm['X_pca'], %d cells x %d dims, %d samples\n", nrow(emb), ncol(emb),
+              length(donor_ids)))
+} else {
+  X <- as(read_layer_csr(cells, "logcounts"), "CsparseMatrix")   # normalised counts
+  cat(sprintf("Cell space: PCA of layers['logcounts'], %d cells x %d genes, %d samples\n", nrow(X), ncol(X),
+              length(donor_ids)))
+  if (ncol(X) > N_HVG) {   # top-N variance genes
+    mu <- Matrix::colMeans(X); X2 <- X; X2@x <- X2@x^2
+    v <- Matrix::colMeans(X2) - mu^2; rm(X2)
+    X <- X[, order(v, decreasing = TRUE)[seq_len(N_HVG)]]
+  }
+  set.seed(SEED)
+  pca <- irlba::prcomp_irlba(X, n = N_PCS, center = TRUE, scale. = FALSE)
+  emb <- pca$x[, seq_len(N_PCS), drop = FALSE]
+  rm(X); invisible(gc())
 }
-set.seed(SEED)
-pca <- irlba::prcomp_irlba(X, n = N_PCS, center = TRUE, scale. = FALSE)
-emb <- pca$x[, seq_len(N_PCS), drop = FALSE]
-rm(X); invisible(gc())
 
 bp <- if (N_CORES <= 1L) SerialParam() else MulticoreParam(workers = N_CORES, RNGseed = SEED)
 gl_args <- list(emb, sample_ids)
