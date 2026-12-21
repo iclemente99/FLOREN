@@ -1,0 +1,5 @@
+# environments, downloaded method code / model weights and results stay local
+.envs/
+.tools/
+results/
+*.log

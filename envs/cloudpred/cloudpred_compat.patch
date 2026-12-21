@@ -1,0 +1,24 @@
+--- a/cloudpred/cloudpred.py
++++ b/cloudpred/cloudpred.py
+@@ -15,8 +15,8 @@
+         gm.append(X)
+ 
+     gm = np.concatenate(gm)
+-    model = sklearn.mixture.GaussianMixture(centers, "diag")
+-    gm = model.fit(gm)
++    model = sklearn.mixture.GaussianMixture(n_components=centers, covariance_type="diag")
++    gm = model.fit(np.asarray(gm))
+ 
+     component = [Gaussian(torch.Tensor(gm.means_[i, :]),
+                           torch.Tensor(1. / gm.covariances_[i, :])) for i in range(centers)]
+--- a/cloudpred/utils.py
++++ b/cloudpred/utils.py
+@@ -20,7 +20,7 @@
+ 
+ def load_counts(filename):
+     counts = scipy.sparse.load_npz(filename)
+-    counts = counts.astype(np.float)
++    counts = counts.astype(float)
+ 
+     ct_filename = os.path.join(os.path.dirname(filename), "ct_" + os.path.splitext(os.path.basename(filename))[0] + ".npy")
+     if os.path.isfile(ct_filename):

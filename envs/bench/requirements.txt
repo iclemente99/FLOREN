@@ -1,0 +1,10 @@
+# Base environment: input preparation, AMI/ASW metrics, plots, and the run_benchmark.py driver.
+# Python >= 3.10
+anndata==0.11.4
+scanpy==1.11.5
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.15.3
+scikit-learn==1.7.2
+matplotlib==3.10.7
+adjustText==1.3.0

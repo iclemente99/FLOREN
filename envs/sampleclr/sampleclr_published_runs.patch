@@ -1,0 +1,64 @@
+diff --git a/src/sampleclr/contrastive_model.py b/src/sampleclr/contrastive_model.py
+index 925b63e..fc2b25d 100644
+--- a/src/sampleclr/contrastive_model.py
++++ b/src/sampleclr/contrastive_model.py
+@@ -380,7 +380,7 @@ def _compute_validation_losses(model, val_loader, device):
+                     
+             if model.discriminator:
+                 disc_loss = _compute_discriminator_loss(
+-                    model.aggregator(random_sample_1), model.aggregator(random_sample_2), model.discriminator,
++                    model._aggregator_features(random_sample_1), model._aggregator_features(random_sample_2), model.discriminator,
+                     batch_label, model.discriminator_criterion, device,
+                     lambda_=model.lambda_
+                 )
+@@ -650,7 +650,7 @@ class ContrastiveModel:
+         self.discriminator_num_layers = discriminator_num_layers
+         self.discriminator_hidden_size = discriminator_hidden_size
+ 
+-        self.seed = 42
++        self.seed = 123
+         torch.manual_seed(self.seed)
+         np.random.seed(self.seed)
+         random.seed(self.seed)
+@@ -1033,7 +1033,7 @@ class ContrastiveModel:
+                 # Discriminator loss for feature learning
+                 if self.discriminator:
+                     disc_loss = _compute_discriminator_loss(
+-                        self.aggregator(random_sample_1), self.aggregator(random_sample_2), self.discriminator,
++                        self._aggregator_features(random_sample_1), self._aggregator_features(random_sample_2), self.discriminator,
+                         batch_label, self.discriminator_criterion, self.device,
+                         lambda_=lambda_
+                     )
+@@ -1128,6 +1128,21 @@ class ContrastiveModel:
+         
+         return features_1, features_2, attn1, attn2
+ 
++    def _aggregator_features(self, sample):
++        """
++        Run the aggregator and return only the pooled sample features,
++        discarding per-head attention weights when present.
++
++        self.aggregator returns a plain tensor when return_weights=False,
++        but a (features, attn_weights) tuple whenever return_weights=True
++        (i.e. whenever diversity_loss_weight > 0 — the default). Callers
++        that only need the pooled features (the discriminator) must go
++        through this helper instead of calling self.aggregator directly,
++        or they'll get the raw tuple back.
++        """
++        out = self.aggregator(sample)
++        return out[0] if isinstance(out, tuple) else out
++
+     def _update_discriminator(self, random_sample_1, random_sample_2, batch_label):
+         """
+         Update discriminator with detached features.
+@@ -1146,8 +1161,8 @@ class ContrastiveModel:
+         """
+         self.discriminator_optimizer.zero_grad()
+         with torch.no_grad():
+-            features_detached_1 = self.aggregator(random_sample_1).detach()
+-            features_detached_2 = self.aggregator(random_sample_2).detach()
++            features_detached_1 = self._aggregator_features(random_sample_1).detach()
++            features_detached_2 = self._aggregator_features(random_sample_2).detach()
+ 
+         discriminator_output_1 = self.discriminator(features_detached_1, grl_lambda=0.0)
+         discriminator_output_2 = self.discriminator(features_detached_2, grl_lambda=0.0)

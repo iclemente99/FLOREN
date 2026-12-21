@@ -1,0 +1,15 @@
+# SampleCLR. Python 3.10. The sampleclr package itself is installed by setup_envs.sh from
+# github.com/sampleclr-iclr2026/SampleCLR @ 918d812 + sampleclr_published_runs.patch. Full HPC list: freeze_hpc.txt.
+# torch 2.14.0 from PyPI ships CUDA 13 libraries (nvidia-*-cu13), so the GPU is used when present.
+torch==2.14.0
+anndata==0.11.4
+scanpy==1.11.5
+scikit-misc==0.5.2
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.15.3
+scikit-learn==1.7.2
+umap-learn==0.5.12
+PyYAML==6.0.3
+matplotlib==3.10.9
+seaborn==0.13.2

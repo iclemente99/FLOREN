@@ -1,0 +1,9 @@
+# Pseudobulk and Pseudobulk-XGB. Python 3.10 (versions of the local env used for the paper runs).
+xgboost==2.0.3
+optuna==5.0.0
+anndata==0.11.4
+numpy==1.26.4
+pandas==2.3.3
+scipy==1.15.3
+scikit-learn==1.7.2
+h5py==3.15.1
