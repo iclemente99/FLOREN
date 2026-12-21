@@ -30,6 +30,7 @@ USE_CACHE = True      # False: compute the layout, per-cell program activity and
 
 
 def letter(fig, x, y, k, title, sub=None):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     fig.text(x / W, y / H, k, fontsize=10, fontweight="bold", color=INK, va="bottom")
     t = fig.text((x + 0.22) / W, y / H, title, fontsize=7.5, fontweight="bold", color=INK, va="bottom")
     if sub:
@@ -160,6 +161,7 @@ def umap_lev2(ax):
 
 
 def umap_activity(fig, ax, a, cbar=True):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     o = obs()
     lo, hi = np.quantile(a, [0.01, 0.99])
     i = np.argsort(np.abs(a))
@@ -207,6 +209,7 @@ def program_box(ax):
 
 
 def gene_umap(fig, ax, nlab=8, cbar_below=True, fs=4.8):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     um = pd.read_csv(ST / "derived" / "gene_emb_umap_mean.csv").merge(
         pd.read_csv(ST / "gene_embedding_distance.csv")[["gene", "distance", "p_rest"]], on="gene")
     um["score"] = -np.log10(um.p_rest)
@@ -259,6 +262,7 @@ def network_panel(ax, label_fs=None):
 
 
 def network_legend(fig, x, y, ncol=2, fs=5.2):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     hs = [plt.Line2D([], [], color=INK2, lw=1.8, label=f"edge > 0 (towards {TG})"),
           plt.Line2D([], [], color=INK2, lw=1.8, ls=(0, (2, 1.2)), label="edge < 0 (towards control)"),
           plt.Line2D([], [], ls="", marker="o", ms=4.5, mfc=GR.PAL[0], mec=INK, mew=0.4, label=f"attention > 0 ({TG})"),

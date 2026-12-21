@@ -35,6 +35,7 @@ ROW_NAME = {"top10": "top 10 · attention", "pelka": "Pelka WS · top 150", "ran
 
 
 def letter(fig, x, y, k, title, sub=None, size=7.5):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     fig.text(x / W, y / H, k, fontsize=10, fontweight="bold", color=INK, va="bottom")
     if not title:
         return
@@ -110,6 +111,7 @@ def density_overlay(ax, run, col, xlabel, rows=("top10", "pelka", "rank"), legen
 
 
 def row_legend(fig, x, y, rows=("top10", "pelka", "rank"), fs=5.6):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     hs = [plt.Line2D([], [], color=ROWS[k]["colour"], lw=1.6, label=f"row {ROW_NO[k]} · {ROW_NAME[k]}") for k in rows]
     fig.legend(handles=hs, loc="upper left", bbox_to_anchor=(x / W, y / H), ncol=3, frameon=False, fontsize=fs,
                handlelength=1.4, handletextpad=0.4, columnspacing=1.2, borderaxespad=0)
@@ -182,6 +184,7 @@ def ko_umap(ax, option, layer, program="gene cM − (cg_cov)", treated=False, ms
 
 
 def ko_legend(fig, x, y, ncol=6, fs=5.6):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     hs = [plt.Line2D([], [], ls="", marker="o", ms=3.8, color=CE.DIS_COL[s], markeredgecolor=INK,
                      markeredgewidth=0.25, label=s) for s in ("Healthy", "Managed", "Flare")]
     hs += [plt.Line2D([], [], ls="", marker="D", ms=3.8, color=KO_FILL, markeredgecolor=KO_EDGE, markeredgewidth=0.6,
@@ -242,6 +245,7 @@ def nehar_ko_umap(ax, option, layer, program="gene cM −", ms=1.0, lw=1.0):
 
 
 def nehar_legend(fig, x, y, n_hd=16, n_sle=40, ncol=4, fs=5.4):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     hs = [plt.Line2D([], [], ls="", marker="o", ms=3.8, color=NEHAR_COL[s], markeredgecolor=INK,
                      markeredgewidth=0.25, label=f"{s} ({n})") for s, n in (("HD", n_hd), ("SLE", n_sle))]
     hs += [plt.Line2D([], [], ls="", marker="D", ms=3.8, color=KO_FILL, markeredgecolor=KO_EDGE, markeredgewidth=0.6,

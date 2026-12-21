@@ -30,6 +30,7 @@ CT_NAME = {"CD4Tcells": "CD4 T", "CD8Tcells": "CD8 T", "NKcells": "NK", "Bcells"
 
 
 def letter(fig, x, y, k, title, sub=None):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     fig.text(x / W, y / H, k, fontsize=10, fontweight="bold", color=INK, va="bottom")
     t = fig.text((x + 0.22) / W, y / H, title, fontsize=7.5, fontweight="bold", color=INK, va="bottom")
     if sub:
@@ -79,6 +80,7 @@ def niches(level):
 
 
 def niche_row(fig, x0, top, mats, order, size, gap, label_fs, cbar=True, short=False):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     vmax = max(m.max() for m in mats.values())
     n = len(order)
     names = [CT_NAME.get(c, c) for c in order]
@@ -108,6 +110,7 @@ def comm_matrix(which="rheumatoid_arthritis_-_normal"):
 
 
 def comm_heatmap(fig, x, top, side, M):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     ax = fig.add_axes([x / W, (top - side) / H, side / W, side / H])
     ax.set_facecolor("#e6e6e3")
     lim = float(np.nanmax(np.abs(M.values)))
@@ -252,6 +255,7 @@ def umap_data(scores=False):
 
 def umap_panel(fig, ax, tag, what, cbar=True, cbar_w=0.07):
     """tag: 'original' / 'FLOREN'; what: 'fine' (fine_annot) / 'score' (node score of RA cells, others grey)."""
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     d = umap_data()
     ob = d["obs"].copy()
     if tag == "FLOREN":
@@ -274,6 +278,7 @@ def umap_panel(fig, ax, tag, what, cbar=True, cbar_w=0.07):
 
 
 def fine_legend(fig, x, y, ncol=1, fs=4.6, ms=3.0, title="fine_annot", **kw):
+    W, H = fig.get_size_inches()                 # positions are in inches on this figure
     d = umap_data()
     f2r = d["f2r"]
     hs = [plt.Line2D([], [], ls="", marker="o", ms=ms, color=d["fcol"][f], label=f)

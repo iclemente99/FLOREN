@@ -1,4 +1,4 @@
-"""Inline previews for the notebooks: one region of the A4 matplotlib page, or a page of the finished PDF."""
+"""Inline previews and per-panel output for the notebooks."""
 import io
 
 from IPython.display import Image, display
@@ -70,3 +70,41 @@ def pdf_page(pdf, dpi=130, page=0):
     doc = pymupdf.open(str(pdf))
     pix = doc[page].get_pixmap(dpi=dpi)
     display(Image(pix.tobytes("png")))
+
+
+def panel(fig, figure, name, dpi=220):
+    """Save one panel as output/<figure>/<name>.svg and .pdf, cropped to its content, and show it."""
+    import matplotlib.pyplot as plt
+    from . import config
+    out = config.OUTPUT / figure
+    out.mkdir(parents=True, exist_ok=True)
+    from matplotlib.text import Text
+    texts = [t for t in fig.findobj(Text) if t.get_visible() and t.get_text()]
+    # matplotlib's tight box crops axis labels wider than the figure; every text is counted explicitly
+    kw = dict(bbox_inches="tight", bbox_extra_artists=texts, pad_inches=0.04, facecolor="white")
+    for ext in ("svg", "pdf"):
+        fig.savefig(out / f"{name}.{ext}", **kw)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, **kw)
+    plt.close(fig)
+    from PIL import Image as PImage
+    width = PImage.open(io.BytesIO(buf.getvalue())).width
+    display(Image(buf.getvalue(), width=int(width * 160 / dpi)))          # shown at 160 px per inch
+
+
+class sized:
+    """The analysis scripts' helpers place axes in inches on an A4 page (module globals W, H). Inside
+    `with sized(fig, module, ...)` they use the size of `fig` instead, so each panel can be its own figure."""
+
+    def __init__(self, fig, *modules):
+        self.size, self.modules, self.old = tuple(fig.get_size_inches()), modules, []
+
+    def __enter__(self):
+        for m in self.modules:
+            self.old.append((m, m.W, m.H))
+            m.W, m.H = self.size
+        return self
+
+    def __exit__(self, *exc):
+        for m, w, h in self.old:
+            m.W, m.H = w, h
