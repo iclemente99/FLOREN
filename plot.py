@@ -24,7 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
-FAMILIES = ["FloREN", "SampleCLR", "Pseudobulk", "PULSAR", "MrVI", "GloScope", "CloudPred", "scFeatures"]
+FAMILIES = ["FLOREN", "SampleCLR", "Pseudobulk", "PULSAR", "MrVI", "GloScope", "CloudPred", "scFeatures"]
 NPG = ["#3C5488", "#E64B35", "#00A087", "#F39B7F", "#8491B4", "#4DBBD5", "#DC0000", "#91D1C2"]  # ggsci npg
 COLORS = dict(zip(FAMILIES, NPG))
 INK, INK2, MUTED = "#1a1a1a", "#4d4d4d", "#9e9e9e"

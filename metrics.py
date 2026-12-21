@@ -32,7 +32,7 @@ from sklearn.preprocessing import LabelEncoder
 
 RS = 42
 FEATURES, COUNTS = {"scFeatures"}, {"Pseudobulk"}
-SUPERVISED = {"Pseudobulk-XGB", "CloudPred", "SampleCLR-sup", "SampleCLR-bc-sup", "FloREN-softmax"}
+SUPERVISED = {"Pseudobulk-XGB", "CloudPred", "SampleCLR-sup", "SampleCLR-bc-sup", "FLOREN-softmax"}
 
 
 def family(method: str) -> str:

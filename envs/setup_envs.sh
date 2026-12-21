@@ -12,7 +12,7 @@
 #   sampleclr   Python 3.10  SampleCLR (github.com/sampleclr-iclr2026/SampleCLR, pinned commit + patch)
 #   pseudobulk  Python 3.10  Pseudobulk and Pseudobulk-XGB
 #   r           R library    GloScope + scFeatures (needs R >= 4.5 on PATH, e.g. `module load R/4.5.2`)
-#   floren      Python 3.8   FloREN (github.com/iclemente99/FLOREN, pinned commit; env/hgt_env.yml, needs conda/mamba)
+#   floren      Python 3.8   FLOREN (github.com/iclemente99/FLOREN, pinned commit; env/hgt_env.yml, needs conda/mamba)
 #
 # Re-running is safe: finished environments are skipped (delete the folder to rebuild one).
 # Needs `uv` (installed into ~/.local/bin if missing) and `git`.
@@ -140,7 +140,7 @@ setup_r() {
 }
 
 setup_floren() {
-  # FloREN code + prior knowledge: github.com/iclemente99/FLOREN (main branch), pinned commit
+  # FLOREN code + prior knowledge: github.com/iclemente99/FLOREN (main branch), pinned commit
   clone "$FLOREN_URL" "$TOOLS/FLOREN" "$FLOREN_COMMIT"
   local py; py="$(pybin "$ENVS/bench")"; [ -e "$py" ] || py="$(command -v python3 || command -v python)"
   "$py" "$BENCH/methods/unzip_prior_knowledge.py" "$TOOLS/FLOREN"

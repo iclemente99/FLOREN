@@ -16,7 +16,7 @@ def step(x, n, title, y=77.5):
             bbox=dict(boxstyle="circle,pad=0.3", fc=INK, ec="none"))
     ax.text(x + 2.2, y, title, fontsize=12.5, color=INK, va="center", fontweight="bold")
 
-ax.text(2, 83.6, "FloREN sample-embedding benchmark", fontsize=17, fontweight="bold", color=INK, va="center")
+ax.text(2, 83.6, "FLOREN sample-embedding benchmark", fontsize=17, fontweight="bold", color=INK, va="center")
 ax.text(2, 80.5 - 4.2 + 0.2, "", fontsize=1)
 
 # ---- 0: input
@@ -37,7 +37,7 @@ ax.text(18, 8.25, cmd, fontsize=10.2, color="white", va="center", family="monosp
 
 # ---- 1: methods
 step(32, "1", "8 methods · 15 sample embeddings · each in its own environment")
-M = [("FloREN", "#3C5488", ["FloREN-ssl", "FloREN-softmax ■"], "GPU rec."),
+M = [("FLOREN", "#3C5488", ["FLOREN-ssl", "FLOREN-softmax ■"], "GPU rec."),
      ("SampleCLR", "#E64B35", ["SampleCLR-unsup", "SampleCLR-bc", "SampleCLR-bc-sup ■", "SampleCLR-sup ■"], "GPU rec."),
      ("PULSAR", "#F39B7F", ["PULSAR-pbmc", "PULSAR-aligned"], "GPU req."),
      ("MrVI", "#8491B4", ["MrVI-u", "MrVI-z"], "CPU / GPU"),

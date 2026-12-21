@@ -1,18 +1,18 @@
 """
-FloREN-ssl and FloREN-softmax sample embeddings (runs in the `floren` env, Python 3.8; GPU recommended).
+FLOREN-ssl and FLOREN-softmax sample embeddings (runs in the `floren` env, Python 3.8; GPU recommended).
 
-Runs the FloREN code (src/floren_input.py, then src/floren_training.py) of the FLOREN repository,
+Runs the FLOREN code (src/floren_input.py, then src/floren_training.py) of the FLOREN repository,
 cloned by envs/setup_envs.sh at a pinned commit into .tools/FLOREN, with the settings of the
 published immune runs:
   floren_input    autoencoder 150 epochs, GRN cutoff 0.7, count layer logcounts
   floren_training 150 epochs, early-stopping patience 100, n_hid 128, 8 heads, 25 sampled graphs
                   per epoch, 32 patients per batch, min_count 0, raw layer raw_counts,
                   supervised head on the disease column
-  FloREN-ssl      floren_patient_embeddings/layers/layer_ssl.csv   (self-supervised embedding)
-  FloREN-softmax  softmax of layers/layer_class.csv                 (class logits; supervised)
+  FLOREN-ssl      floren_patient_embeddings/layers/layer_ssl.csv   (self-supervised embedding)
+  FLOREN-softmax  softmax of layers/layer_class.csv                 (class logits; supervised)
 Needs <FLOREN>/data/Prior_Knowledge_PRECISEADS.csv, which setup_envs.sh unpacks.
 
-Outputs: <out>/methods/FloREN/{graphs,run}/..., <out>/embeddings/FloREN-ssl.csv, FloREN-softmax.csv
+Outputs: <out>/methods/FLOREN/{graphs,run}/..., <out>/embeddings/FLOREN-ssl.csv, FLOREN-softmax.csv
 """
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ import pandas as pd
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True, type=Path)
-ap.add_argument("--configs", nargs="+", default=["FloREN-ssl", "FloREN-softmax"],
-                choices=["FloREN-ssl", "FloREN-softmax"])
+ap.add_argument("--configs", nargs="+", default=["FLOREN-ssl", "FLOREN-softmax"],
+                choices=["FLOREN-ssl", "FLOREN-softmax"])
 ap.add_argument("--floren_home", type=Path, default=Path(__file__).resolve().parents[1] / ".tools" / "FLOREN",
                 help="clone of github.com/iclemente99/FLOREN (setup_envs.sh: .tools/FLOREN)")
 ap.add_argument("--data_path", type=Path, default=None, help="default: <floren_home>/data")
@@ -47,12 +47,12 @@ args = ap.parse_args()
 REPO = args.floren_home.resolve()
 args.data_path = args.data_path or REPO / "data"
 if not (REPO / "src" / "floren_training.py").exists():
-    sys.exit(f"FloREN code not found in {REPO}: run envs/setup_envs.sh floren (or pass --floren_home)")
+    sys.exit(f"FLOREN code not found in {REPO}: run envs/setup_envs.sh floren (or pass --floren_home)")
 
 cfg = json.loads((args.out / "input" / "config.json").read_text())
 cells = (args.out / "input" / "cells.h5ad").resolve()
-graphs = (args.out / "methods" / "FloREN" / "graphs").resolve()
-run = (args.out / "methods" / "FloREN" / "run").resolve()
+graphs = (args.out / "methods" / "FLOREN" / "graphs").resolve()
+run = (args.out / "methods" / "FLOREN" / "run").resolve()
 emb_dir = args.out / "embeddings"
 emb_dir.mkdir(parents=True, exist_ok=True)
 if not (args.data_path / "Prior_Knowledge_PRECISEADS.csv").exists():
@@ -61,8 +61,8 @@ if not (args.data_path / "Prior_Knowledge_PRECISEADS.csv").exists():
 
 import torch  # noqa: E402
 
-cuda = "1" if args.cpu or not torch.cuda.is_available() else "0"   # FloREN: 0 = GPU 0, else CPU
-print(f"FloREN on {'GPU 0' if cuda == '0' else 'CPU'}", flush=True)
+cuda = "1" if args.cpu or not torch.cuda.is_available() else "0"   # FLOREN: 0 = GPU 0, else CPU
+print(f"FLOREN on {'GPU 0' if cuda == '0' else 'CPU'}", flush=True)
 common = ["--adata_path", str(cells), "--data_path", str(args.data_path.resolve()) + "/",
           "--patient_id", "bench_sample", "--count_layer", "logcounts", "--cuda", cuda]
 
@@ -93,11 +93,11 @@ def read_layer(name):
     return df.select_dtypes("number")
 
 
-if "FloREN-ssl" in args.configs:
-    read_layer("ssl").to_csv(emb_dir / "FloREN-ssl.csv")
-if "FloREN-softmax" in args.configs:
+if "FLOREN-ssl" in args.configs:
+    read_layer("ssl").to_csv(emb_dir / "FLOREN-ssl.csv")
+if "FLOREN-softmax" in args.configs:
     z = read_layer("class")
     e = np.exp(z.values - z.values.max(1, keepdims=True))
     pd.DataFrame(e / e.sum(1, keepdims=True), index=z.index,
-                 columns=[f"p_{i}" for i in range(z.shape[1])]).to_csv(emb_dir / "FloREN-softmax.csv")
-print(f"[FloREN] embeddings written to {emb_dir}", flush=True)
+                 columns=[f"p_{i}" for i in range(z.shape[1])]).to_csv(emb_dir / "FLOREN-softmax.csv")
+print(f"[FLOREN] embeddings written to {emb_dir}", flush=True)

@@ -4,7 +4,7 @@ Minimal synthetic dataset for the benchmark tests: 24 donors x 80 cells x 300 re
     python tests/make_toy_data.py <out.h5ad>
 
 * genes: 300 real genes (tests/toy_genes.csv: Ensembl id + symbol), so that UCE/PULSAR, scFeatures
-  pathways and FloREN's prior knowledge (keyed by Ensembl id) all find them.
+  pathways and FLOREN's prior knowledge (keyed by Ensembl id) all find them.
   var_names = Ensembl ids, var['symbol'] = gene symbols  -> run with --gene-symbols symbol
 * donors: disease case/control (12/12) x batch b1/b2 x sex F/M, fully crossed
 * cells: 4 cell types (T, B, Mono, NK) with marker genes; raw integer counts in layers['counts'],

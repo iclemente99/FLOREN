@@ -1,4 +1,4 @@
-"""Unpack FloREN's prior-knowledge table (standard library only; setup_envs.sh calls it).
+"""Unpack FLOREN's prior-knowledge table (standard library only; setup_envs.sh calls it).
 
     python unzip_prior_knowledge.py <FLOREN clone>
 

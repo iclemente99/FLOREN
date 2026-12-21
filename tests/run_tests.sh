@@ -40,15 +40,15 @@ for a in "$@"; do
     *)            METHODS+=("$a") ;;
   esac
 done
-ALL=(PULSAR MrVI CloudPred GloScope SampleCLR scFeatures Pseudobulk FloREN)
+ALL=(PULSAR MrVI CloudPred GloScope SampleCLR scFeatures Pseudobulk FLOREN)
 [ ${#METHODS[@]} -eq 0 ] && METHODS=("${ALL[@]}")
 
 declare -A ENV_OF=([PULSAR]=pulsar [MrVI]=mrvi [CloudPred]=cloudpred [GloScope]=r [SampleCLR]=sampleclr
-                   [scFeatures]=r [Pseudobulk]=pseudobulk [FloREN]=floren)
+                   [scFeatures]=r [Pseudobulk]=pseudobulk [FLOREN]=floren)
 declare -A CONFIGS=([PULSAR]="PULSAR-pbmc PULSAR-aligned" [MrVI]="MrVI-u MrVI-z" [CloudPred]="CloudPred"
                     [GloScope]="GloScope" [SampleCLR]="SampleCLR-unsup SampleCLR-bc SampleCLR-bc-sup SampleCLR-sup"
                     [scFeatures]="scFeatures" [Pseudobulk]="Pseudobulk Pseudobulk-XGB"
-                    [FloREN]="FloREN-ssl FloREN-softmax")
+                    [FLOREN]="FLOREN-ssl FLOREN-softmax")
 for m in "${METHODS[@]}"; do
   [ -n "${ENV_OF[$m]:-}" ] || { echo "unknown method '$m' (choose from: ${ALL[*]})"; exit 2; }
 done
@@ -108,9 +108,9 @@ if [ $want_pulsar -eq 1 ] && [ -z "${SKIP_WHY[PULSAR]:-}" ]; then
   elif ! nvidia-smi -L >/dev/null 2>&1; then skip PULSAR "no GPU visible (nvidia-smi); PULSAR needs one"
   else echo "  GPU   $(nvidia-smi -L | head -1)"; fi
 fi
-want_floren=0; for m in "${METHODS[@]}"; do [ "$m" = FloREN ] && want_floren=1; done
-if [ $want_floren -eq 1 ] && [ -z "${SKIP_WHY[FloREN]:-}" ] && [ ! -f "$BENCH/.tools/FLOREN/data/Prior_Knowledge_PRECISEADS.csv" ]; then
-  skip FloREN ".tools/FLOREN not set up (bash envs/setup_envs.sh floren)"
+want_floren=0; for m in "${METHODS[@]}"; do [ "$m" = FLOREN ] && want_floren=1; done
+if [ $want_floren -eq 1 ] && [ -z "${SKIP_WHY[FLOREN]:-}" ] && [ ! -f "$BENCH/.tools/FLOREN/data/Prior_Knowledge_PRECISEADS.csv" ]; then
+  skip FLOREN ".tools/FLOREN not set up (bash envs/setup_envs.sh floren)"
 fi
 
 RUN=(); EXPECT=(); SKIPPED=()

@@ -160,7 +160,7 @@ def main():
         or var.index.str.startswith("ENSG").mean() > 0.5
     if not has_ens:
         print("NOTE: no Ensembl ids found (var_names with --gene-symbols, or a var['gene_ids'] column). "
-              "FloREN's prior knowledge is keyed by Ensembl ids, so FloREN will find no gene-gene edges.",
+              "FLOREN's prior knowledge is keyed by Ensembl ids, so FLOREN will find no gene-gene edges.",
               flush=True)
     if np.mean(var.index.str.startswith("ENSG")) > 0.5:
         print("WARNING: most var_names look like Ensembl ids. PULSAR (UCE) and scFeatures need gene symbols: "
@@ -176,7 +176,7 @@ def main():
     for c in needed:
         if c not in args.sample or c in labels or c == args.celltype:
             obs[c] = a.obs[c].astype(str).replace({"nan": np.nan}).values
-    # cell PCA (e.g. Harmony-corrected): SampleCLR and GloScope use it as their cell space and FloREN's
+    # cell PCA (e.g. Harmony-corrected): SampleCLR and GloScope use it as their cell space and FLOREN's
     # GRN step reads it; with none, each of them computes its own
     pca_key = ("X_pca" if "X_pca" in a.obsm else None) if args.pca == "auto" else \
         (None if args.pca == "none" else args.pca)

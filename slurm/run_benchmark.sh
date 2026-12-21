@@ -3,8 +3,8 @@
 #   sbatch slurm/run_benchmark.sh /path/data.h5ad /path/results
 # Edit the column names below (and the #SBATCH lines for your cluster).
 # Only PULSAR needs the GPU; MrVI, CloudPred, GloScope, scFeatures and Pseudobulk run on CPU,
-# SampleCLR and FloREN use the GPU when there is one. To save GPU hours, run the CPU methods in a
-# CPU job with --skip PULSAR SampleCLR FloREN, and the rest in a GPU job with --methods PULSAR SampleCLR FloREN
+# SampleCLR and FLOREN use the GPU when there is one. To save GPU hours, run the CPU methods in a
+# CPU job with --skip PULSAR SampleCLR FLOREN, and the rest in a GPU job with --methods PULSAR SampleCLR FLOREN
 # (same --out folder: finished embeddings are reused).
 #SBATCH --job-name=floren_bench
 #SBATCH --gres=gpu:a100:1

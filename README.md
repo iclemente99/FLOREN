@@ -1,9 +1,9 @@
-# FloREN sample-embedding benchmark
+# FLOREN sample-embedding benchmark
 
-Everything needed to compare FloREN with the other sample (donor) embedding methods on **your own
+Everything needed to compare FLOREN with the other sample (donor) embedding methods on **your own
 single-cell dataset**, in one command.
 
-This branch (`floren-sample-benchmarking`) holds only the benchmark. FloREN itself lives on the
+This branch (`floren-sample-benchmarking`) holds only the benchmark. FLOREN itself lives on the
 [`main` branch](https://github.com/iclemente99/FLOREN): `envs/setup_envs.sh` downloads it at a fixed
 commit, like every other method, so this branch does not need the main code next to it.
 
@@ -40,7 +40,7 @@ sample embedding with **AMI** and **ASW** for every label column (disease, batch
 |---|---|---|---|
 | **PULSAR** | PULSAR-pbmc, PULSAR-aligned | **required** (UCE 33-layer; on CPU it takes days) | no |
 | **SampleCLR** | SampleCLR-unsup, SampleCLR-bc, SampleCLR-bc-sup, SampleCLR-sup | recommended (runs on CPU, slowly) | -sup and -bc-sup |
-| **FloREN** | FloREN-ssl, FloREN-softmax | recommended (runs on CPU, slowly) | FloREN-softmax |
+| **FLOREN** | FLOREN-ssl, FLOREN-softmax | recommended (runs on CPU, slowly) | FLOREN-softmax |
 | **MrVI** | MrVI-u, MrVI-z | optional: the pinned environment runs it on **CPU** (see below) | no |
 | **CloudPred** | CloudPred | no (CPU) | yes |
 | **GloScope** | GloScope | no (CPU, R) | no |
@@ -53,8 +53,8 @@ To keep GPU hours down, run the CPU methods in a CPU job and the three GPU metho
 both with the same `--out` folder (see [slurm/run_benchmark.sh](slurm/run_benchmark.sh)):
 
 ```bash
-python run_benchmark.py ... --skip PULSAR SampleCLR FloREN      # CPU job
-python run_benchmark.py ... --methods PULSAR SampleCLR FloREN   # GPU job
+python run_benchmark.py ... --skip PULSAR SampleCLR FLOREN      # CPU job
+python run_benchmark.py ... --methods PULSAR SampleCLR FLOREN   # GPU job
 ```
 
 ---
@@ -74,7 +74,7 @@ bash envs/setup_envs.sh            # all environments
 bash envs/setup_envs.sh bench r    # or only some
 ```
 
-For FloREN, setup also unpacks its prior-knowledge table (`Prior_Knowledge_PRECISEADS.csv`, ~1 GB)
+For FLOREN, setup also unpacks its prior-knowledge table (`Prior_Knowledge_PRECISEADS.csv`, ~1 GB)
 from the zip on the `main` branch, so there is nothing to unzip by hand.
 
 | Environment | Python / R | Pinned from | Method code |
@@ -108,7 +108,7 @@ bash tests/run_tests.sh --no-install    # environments already built
 bash tests/run_tests.sh MrVI GloScope   # only some methods
 ```
 
-PULSAR is reported as SKIP when no GPU is visible (or with `--cpu-only`), and FloREN is skipped when
+PULSAR is reported as SKIP when no GPU is visible (or with `--cpu-only`), and FLOREN is skipped when
 `envs/setup_envs.sh floren` has not been run. Output goes to `tests/out/`
 (git-ignored). `--quick` can also be added to any `run_benchmark.py` call to test your own data.
 
@@ -126,10 +126,10 @@ One cell-level `.h5ad` file with:
   `--pca auto` (the default) uses `obsm["X_pca"]` if present, and `--pca none` lets each method
   compute its own;
 * **gene symbols** as `var_names`, or `--gene-symbols <var column>`. PULSAR (UCE) and scFeatures need symbols;
-* **Ensembl ids**: FloREN's prior knowledge is keyed by Ensembl id. The best input has Ensembl
+* **Ensembl ids**: FLOREN's prior knowledge is keyed by Ensembl id. The best input has Ensembl
   `var_names` plus `--gene-symbols <var column>`: both are then kept (symbols as names, Ensembl ids
   in `var['gene_ids']`). A symbol-only object with a `var['gene_ids']` column works too. Without
-  Ensembl ids FloREN finds no gene-gene edges, and step 0 prints a note;
+  Ensembl ids FLOREN finds no gene-gene edges, and step 0 prints a note;
 * `obs` columns for the **sample** (`--sample`; several columns are joined, e.g. `--sample ind_cov batch_cov`),
   the **disease** label (must be constant within a sample), and optionally `--batch`, `--sex`,
   `--labels <more columns>` and `--celltype`;
@@ -144,9 +144,9 @@ Which input each method reads:
 
 | Input | Option | Used by |
 |---|---|---|
-| raw counts | `--counts` | MrVI, PULSAR (UCE), CloudPred (its own log + PCA), Pseudobulk, SampleCLR and FloREN (gene selection / raw layer) |
-| normalised counts | `--normalized` | Pseudobulk-XGB, GloScope (when there is no PCA), scFeatures, FloREN, SampleCLR (when there is no PCA) |
-| cell PCA | `--pca` | SampleCLR, GloScope, FloREN (GRN step); without one SampleCLR and GloScope compute a PCA from the normalised counts |
+| raw counts | `--counts` | MrVI, PULSAR (UCE), CloudPred (its own log + PCA), Pseudobulk, SampleCLR and FLOREN (gene selection / raw layer) |
+| normalised counts | `--normalized` | Pseudobulk-XGB, GloScope (when there is no PCA), scFeatures, FLOREN, SampleCLR (when there is no PCA) |
+| cell PCA | `--pca` | SampleCLR, GloScope, FLOREN (GRN step); without one SampleCLR and GloScope compute a PCA from the normalised counts |
 
 MrVI, PULSAR and CloudPred always start from the raw counts, as their methods require.
 
@@ -235,12 +235,12 @@ computed here: only the embeddings are needed for the scores.
   else a 20% hold-out), refit with n_estimators × 1.2 (max 300).
   Embedding = **out-of-fold class probabilities**, so no sample is embedded by a model that saw its label.
 
-### FloREN: `FloREN-ssl`, `FloREN-softmax` (GPU recommended)
+### FLOREN: `FLOREN-ssl`, `FLOREN-softmax` (GPU recommended)
 * FLOREN `src/floren_input.py`: autoencoder **150 epochs**, GRN cutoff **0.7**, count layer `logcounts`.
 * FLOREN `src/floren_training.py`: **150 epochs**, early-stopping patience 100, hidden 128, 8 heads,
   25 sampled graphs per epoch, 32 patients per batch, min_count 0, raw layer `raw_counts`,
   supervised head on `--disease`, cell-type knockouts on `--celltype` when given.
-* FloREN-ssl = self-supervised patient embedding (`layer_ssl.csv`). FloREN-softmax = softmax of the
+* FLOREN-ssl = self-supervised patient embedding (`layer_ssl.csv`). FLOREN-softmax = softmax of the
   class logits (`layer_class.csv`).
 * Runs on GPU 0 when one is visible, otherwise on CPU.
 
@@ -261,7 +261,7 @@ Both scores are 0 at chance and 1 for perfect separation. A good embedding has a
 score and a **low batch** score: the top-left corner of the figure.
 
 **Supervised methods** (squares in the figure) see the disease labels during training. Only
-Pseudobulk-XGB is embedded out-of-fold. CloudPred, SampleCLR-sup / -bc-sup and FloREN-softmax
+Pseudobulk-XGB is embedded out-of-fold. CloudPred, SampleCLR-sup / -bc-sup and FLOREN-softmax
 embed donors whose labels they were trained on, exactly as in the published comparison. Their
 disease scores are therefore not comparable with those of the unsupervised methods.
 

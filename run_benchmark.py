@@ -1,5 +1,5 @@
 """
-FloREN sample-embedding benchmark: one command from an h5ad to AMI/ASW scores and figures.
+FLOREN sample-embedding benchmark: one command from an h5ad to AMI/ASW scores and figures.
 
     python run_benchmark.py --h5ad data.h5ad --out results/ \
         --sample donor_id --disease disease --batch batch --sex sex --celltype cell_type
@@ -22,7 +22,7 @@ Methods and configurations run by default (see README.md for every setting):
     SampleCLR   SampleCLR-unsup, -bc, -bc-sup, -sup                GPU recommended
     scFeatures  scFeatures                        needs --celltype CPU (R)
     Pseudobulk  Pseudobulk, Pseudobulk-XGB        XGB supervised  CPU
-    FloREN      FloREN-ssl, FloREN-softmax        softmax superv. GPU recommended
+    FLOREN      FLOREN-ssl, FLOREN-softmax        softmax superv. GPU recommended
 """
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ METHODS = {
     "scFeatures": dict(env="R", script="run_scfeatures.R", gpu="no", configs=["scFeatures"]),
     "Pseudobulk": dict(env="pseudobulk", script="run_pseudobulk.py", gpu="no",
                        configs=["Pseudobulk", "Pseudobulk-XGB"]),
-    "FloREN":     dict(env="floren", script="run_floren.py", gpu="recommended",
-                       configs=["FloREN-ssl", "FloREN-softmax"]),
+    "FLOREN":     dict(env="floren", script="run_floren.py", gpu="recommended",
+                       configs=["FLOREN-ssl", "FLOREN-softmax"]),
 }
 NEEDS_BATCH = {"SampleCLR-bc", "SampleCLR-bc-sup"}
 
@@ -63,7 +63,7 @@ QUICK = {
     "CloudPred":  ["--centers", "2", "--dim", "10"],
     "SampleCLR":  ["--epochs1", "2", "--epochs2", "2", "--n_hvg", "200", "--cells_per_sample", "50", "100"],
     "Pseudobulk": ["--n_trials", "2", "--n_estimators_max", "20"],
-    "FloREN":     ["--ae_epochs", "2", "--gnn_epochs", "2", "--patience", "2", "--n_batch", "2"],
+    "FLOREN":     ["--ae_epochs", "2", "--gnn_epochs", "2", "--patience", "2", "--n_batch", "2"],
     "GloScope":   dict(N_PCS="10", N_HVG="200"),
     "scFeatures": dict(FEATURE_TYPES="proportion_raw,pathway_mean"),
 }
@@ -171,7 +171,7 @@ def command(meth: str, cfgs: list[str], args):
     if meth == "PULSAR":
         cmd += ["--pulsar_home", str(args.tools / "PULSAR"), "--models_dir", str(args.tools / "hf_models")]
         env.update(HF_HOME=str(args.tools / "hf_cache"), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    if meth == "FloREN":
+    if meth == "FLOREN":
         cmd += ["--floren_home", str(args.tools / "FLOREN")]
     if meth == "Pseudobulk":
         cmd += ["--n_jobs", str(args.n_cores)]
