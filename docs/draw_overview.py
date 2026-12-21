@@ -2,7 +2,7 @@
 
     python docs/draw_overview.py
 
-Toy matrices illustrate each step; the precision panel uses the counts of Sup. Fig. 1c.
+Toy matrices illustrate each step.
 """
 from pathlib import Path
 
@@ -172,34 +172,14 @@ S.plot([11.45, 11.95], [2.0, 2.0], color=PK_C, lw=2.0); S.text(12.05, 2.0, "prio
 S.plot([11.45, 11.95], [1.62, 1.62], color=DATA_C, lw=2.0, ls=(0, (2.5, 1.4))); S.text(12.05, 1.62, "data-driven (type 2)", fontsize=9.5, va="center")
 S.text(mx, 0.95, "networks/<sample>_edges.csv  + .npz", fontsize=8.5, family="monospace", color=INK2, ha="center")
 
-# ---------------------------------------------------------------- bottom row: command + validation
-box(0.35, -2.2, 7.6, 2.45, fc="#1b1b1b", ec="#1b1b1b")
+# ---------------------------------------------------------------- bottom row: command
+box(0.35, -2.2, 15.3, 2.45, fc="#1b1b1b", ec="#1b1b1b")
 S.text(0.7, -0.15, "one command", fontsize=11, fontweight="bold", color="#bbbbbb", va="top")
 S.text(0.7, -0.65, "pip install -e .\nfloren-grn --h5ad data.h5ad --sample patient_id --out results/\n"
        "    [--layer logcounts] [--pca X_pca_harmony]",
        fontsize=10.5, family="monospace", color="white", va="top", linespacing=1.6)
 S.text(0.7, -1.85, "→ one network per sample, a summary table and edge recurrence across samples",
        fontsize=9.5, color="#bbbbbb", va="center")
-box(8.25, -2.2, 7.4, 2.45)
-S.text(8.5, -0.1, "Validation (FLOREN paper, Sup. Fig. 1c)",
-       fontsize=10, fontweight="bold", color=INK, va="top")
-meth = [("FLOREN-grn", 16, 30, DATA_C), ("hdWGCNA", 13, 108, "#9aa0a8"), ("GENIE3", 130, 1539, "#9aa0a8"),
-        ("Pearson", 48, 664, "#9aa0a8"), ("GRNBoost2", 82, 1209, "#9aa0a8")]
-ax = inset(9.6, -1.72, 5.6, 1.08)
-for k, (name, hit, tot, c) in enumerate(meth):
-    ph = hit / tot
-    zz = 1.96
-    centre = (ph + zz * zz / (2 * tot)) / (1 + zz * zz / tot)
-    half = zz * np.sqrt(ph * (1 - ph) / tot + zz * zz / (4 * tot * tot)) / (1 + zz * zz / tot)
-    y = len(meth) - 1 - k
-    ax.plot([100 * (centre - half), 100 * (centre + half)], [y, y], color=c, lw=1.6)
-    ax.plot(100 * ph, y, "o", color=c, ms=6, mec=INK, mew=0.5)
-    ax.text(100 * (centre + half) + 1.5, y, f"{hit}/{tot}", fontsize=8, color=INK2, va="center")
-ax.set_yticks(range(len(meth))); ax.set_yticklabels([m[0] for m in meth][::-1], fontsize=8.5)
-ax.set_xlim(0, 85); ax.set_ylim(-0.6, len(meth) - 0.4)
-ax.text(1.0, -0.33, "precision, %  (Wilson 95% CI)", transform=ax.transAxes, fontsize=8.5, color=INK2, ha="right")
-frame(ax)
-S.text(8.5, -0.45, "new edges (outside the prior) found in KEGG, RA PBMC data", fontsize=9, color=INK2, va="top")
 
 fig.savefig(OUT, dpi=200, facecolor="white")
 print("written", OUT)

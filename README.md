@@ -9,15 +9,15 @@ with co-expression evidence from that sample's cells, using Bayes' rule.
 
 This branch holds only FLOREN-grn. The code reproduces the gene–gene edges of FLOREN
 (`src/floren_input.py` on the FLOREN main branch). On the FLOREN example data it gives bit-for-bit identical
-gene embeddings, posteriors and edges (see [Validation](#validation)).
+gene embeddings, posteriors and edges.
 
 ![FLOREN-grn overview](docs/floren_grn_overview.png)
 
 ## Install
 
 ```bash
-git clone -b FLOREN-grn --single-branch https://github.com/iclemente99/FLOREN.git FLOREN-grn
-cd FLOREN-grn
+git clone -b floren-grn --single-branch https://github.com/iclemente99/FLOREN.git floren-grn
+cd floren-grn
 pip install .                    # or: pip install -r requirements.txt (then use python infer_grn.py)
 ```
 
@@ -120,16 +120,6 @@ of its non-zero, symmetrised pairs, so it gives exactly the same PK matrix. The 
    RNA-seq.
 2. `1.INNATE_and_STRING_Prior_Knowledge.py`: queries InnateDB (PSICQUIC) and STRING for every pair of those
    genes.
-
-## Validation
-
-* **Same as FLOREN.** On `binvignat_example.h5ad` (6 samples, 15,724 cells, 2,000 genes, 30 autoencoder
-  epochs, CPU), FLOREN main's `src/floren_input.py` and FLOREN-grn give identical gene embeddings, posteriors
-  and edge types for every sample (max difference 0). That is 588 prior edges plus 192 to 1,251 data-driven
-  edges per sample.
-* **Biological precision** (FLOREN paper, Sup. Fig. 1c; bottom-right of the figure). The new edges that the
-  data add outside the prior were checked against KEGG. 16 of 30 FLOREN edges were in KEGG, against 7–12%
-  for Pearson, GENIE3, GRNBoost2 and hdWGCNA.
 
 ## Tests
 

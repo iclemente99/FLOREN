@@ -1,6 +1,6 @@
 # Prior-knowledge construction
 
-These scripts (copied from the FLOREN main branch) built the FLOREN prior-knowledge table that FLOREN-grn
+These scripts (originally part of the FLOREN main branch, now kept only here) built the FLOREN prior-knowledge table that FLOREN-grn
 ships as `floren_grn/data/prior_knowledge_edges.csv.gz`. You do not need to run them to use FLOREN-grn.
 
 1. `0.PRECISEADS_feature_selection.py`: quality control of the PRECISESADS whole-blood RNA-seq raw counts,
